@@ -66,21 +66,28 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             ui.label(egui::RichText::new("分类").size(11.0).weak().strong());
             ui.add_space(4.0);
             let categories = app.config.get_categories();
-            for (i, cat) in categories.iter().enumerate() {
-                let selected = app.selected_category.as_deref() == Some(cat.as_str()) && !app.showing_all;
-                nav_button(ui, &format!("▸  {}", cat), selected, || {
-                    app.showing_all = false;
-                    app.selected_category = Some(cat.clone());
-                    app.refresh_tools();
-                });
-                for sub in app.config.get_subcategories((i + 1) as i64) {
-                    let full = format!("{}/{}", cat, sub);
-                    let selected = app.selected_category.as_deref() == Some(full.as_str()) && !app.showing_all;
-                    nav_button(ui, &format!("    · {}", sub), selected, || {
+            if categories.is_empty() {
+                ui.label(egui::RichText::new("暂无分类").color(palette.text_secondary).size(12.0));
+                if ui.add(egui::Button::new("＋ 添加分类").fill(palette.accent)).clicked() {
+                    app.show_category_settings = true;
+                }
+            } else {
+                for (i, cat) in categories.iter().enumerate() {
+                    let selected = app.selected_category.as_deref() == Some(cat.as_str()) && !app.showing_all;
+                    nav_button(ui, &format!("▸  {}", cat), selected, || {
                         app.showing_all = false;
-                        app.selected_category = Some(full.clone());
+                        app.selected_category = Some(cat.clone());
                         app.refresh_tools();
                     });
+                    for sub in app.config.get_subcategories((i + 1) as i64) {
+                        let full = format!("{}/{}", cat, sub);
+                        let selected = app.selected_category.as_deref() == Some(full.as_str()) && !app.showing_all;
+                        nav_button(ui, &format!("    · {}", sub), selected, || {
+                            app.showing_all = false;
+                            app.selected_category = Some(full.clone());
+                            app.refresh_tools();
+                        });
+                    }
                 }
             }
 
@@ -107,7 +114,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                     ui.label(egui::RichText::new("管理你的软件收藏，快速启动并整理常用工具").weak());
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("＋ 导入文件").clicked() { app.show_import_files = true; }
+                    if ui.add(egui::Button::new("＋ 导入文件").fill(palette.accent)).clicked() { app.show_import_files = true; }
                     ui.selectable_value(&mut app.drag_action, DragAction::Copy, "复制导入");
                     ui.selectable_value(&mut app.drag_action, DragAction::Move, "移动导入");
                     if !app.selected_tool_paths.is_empty() {
@@ -157,28 +164,37 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             let shortcuts = app.current_tools.iter().filter(|t| t.ext.eq_ignore_ascii_case(".lnk")).count();
             let records = app.tools_record.records.len();
             ui.columns(4, |cols| {
-                metric_card(&mut cols[0], "工具总数", &total.to_string(), "当前筛选结果");
-                metric_card(&mut cols[1], "使用记录", &records.to_string(), "累计启动记录");
-                metric_card(&mut cols[2], "快捷方式", &shortcuts.to_string(), "当前列表中的快捷方式");
-                metric_card(&mut cols[3], "压缩包", &archives.to_string(), "当前列表中的压缩包");
+                metric_card(&mut cols[0], "工具总数", &total.to_string(), "当前筛选结果", palette);
+                metric_card(&mut cols[1], "使用记录", &records.to_string(), "累计启动记录", palette);
+                metric_card(&mut cols[2], "快捷方式", &shortcuts.to_string(), "当前列表中的快捷方式", palette);
+                metric_card(&mut cols[3], "压缩包", &archives.to_string(), "当前列表中的压缩包", palette);
             });
             ui.add_space(14.0);
 
             if app.current_tools.is_empty() {
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(28.0);
-                        ui.label(egui::RichText::new("▦").size(42.0).weak());
-                        ui.heading("这里还没有工具");
-                        ui.label("导入文件，或选择其他分类查看工具");
-                        if ui.button("＋ 导入工具").clicked() { app.show_import_files = true; }
-                        ui.add_space(24.0);
+                egui::Frame::group(ui.style())
+                    .fill(palette.card)
+                    .stroke(egui::Stroke::new(1.0, palette.border))
+                    .inner_margin(egui::Margin::same(22.0))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.set_min_height(150.0);
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(20.0);
+                            ui.label(egui::RichText::new("▦").size(42.0).color(palette.text_secondary));
+                            ui.add_space(4.0);
+                            ui.heading("这里还没有工具");
+                            ui.label(egui::RichText::new("导入文件，或选择其他分类查看工具").color(palette.text_secondary));
+                            if ui.add(egui::Button::new("＋ 导入工具").fill(palette.accent)).clicked() {
+                                app.show_import_files = true;
+                            }
+                            ui.add_space(12.0);
+                        });
                     });
-                });
             } else {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     match app.display_mode {
-                        DisplayMode::Grid => grid_view(ui, app, ctx),
+                        DisplayMode::Grid => grid_view(ui, app, ctx, palette),
                         DisplayMode::List => list_view(ui, app, ctx),
                     }
                 });
@@ -202,6 +218,10 @@ struct ThemePalette {
     status: egui::Color32,
     sidebar: egui::Color32,
     content: egui::Color32,
+    card: egui::Color32,
+    border: egui::Color32,
+    accent: egui::Color32,
+    text_secondary: egui::Color32,
 }
 
 fn theme_palette(dark: bool) -> ThemePalette {
@@ -211,6 +231,10 @@ fn theme_palette(dark: bool) -> ThemePalette {
             status: egui::Color32::from_rgb(18, 25, 39),
             sidebar: egui::Color32::from_rgb(20, 28, 43),
             content: egui::Color32::from_rgb(13, 20, 34),
+            card: egui::Color32::from_rgb(22, 31, 48),
+            border: egui::Color32::from_rgb(52, 66, 87),
+            accent: egui::Color32::from_rgb(45, 135, 220),
+            text_secondary: egui::Color32::from_rgb(159, 174, 194),
         }
     } else {
         ThemePalette {
@@ -218,6 +242,10 @@ fn theme_palette(dark: bool) -> ThemePalette {
             status: egui::Color32::from_rgb(255, 255, 255),
             sidebar: egui::Color32::from_rgb(248, 250, 253),
             content: egui::Color32::from_rgb(243, 247, 252),
+            card: egui::Color32::from_rgb(255, 255, 255),
+            border: egui::Color32::from_rgb(207, 217, 229),
+            accent: egui::Color32::from_rgb(38, 126, 211),
+            text_secondary: egui::Color32::from_rgb(93, 108, 127),
         }
     }
 }
@@ -227,6 +255,32 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
     style.spacing.item_spacing = egui::vec2(10.0, 8.0);
     style.spacing.button_padding = egui::vec2(12.0, 7.0);
     style.visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+
+    let primary_text = if dark {
+        egui::Color32::from_rgb(232, 238, 247)
+    } else {
+        egui::Color32::from_rgb(31, 42, 58)
+    };
+    let secondary_text = if dark {
+        egui::Color32::from_rgb(159, 174, 194)
+    } else {
+        egui::Color32::from_rgb(93, 108, 127)
+    };
+    style.visuals.override_text_color = Some(primary_text);
+    style.visuals.hyperlink_color = if dark {
+        egui::Color32::from_rgb(112, 185, 255)
+    } else {
+        egui::Color32::from_rgb(30, 112, 198)
+    };
+    style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, primary_text);
+    style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, primary_text);
+    style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, primary_text);
+    style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, primary_text);
+    style.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(
+        1.0,
+        if dark { egui::Color32::from_rgb(52, 66, 87) } else { egui::Color32::from_rgb(207, 217, 229) },
+    );
+    let _ = secondary_text;
 
     if dark {
         style.visuals.window_fill = egui::Color32::from_rgb(24, 31, 46);
@@ -261,18 +315,23 @@ fn nav_button(ui: &mut egui::Ui, label: &str, selected: bool, on_click: impl FnO
     if response.clicked() { on_click(); }
 }
 
-fn metric_card(ui: &mut egui::Ui, title: &str, value: &str, hint: &str) {
-    egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.set_min_height(72.0);
-        ui.vertical(|ui| {
-            ui.label(egui::RichText::new(title).weak().size(11.0));
-            ui.label(egui::RichText::new(value).size(25.0).strong());
-            ui.label(egui::RichText::new(hint).weak().size(10.0));
+fn metric_card(ui: &mut egui::Ui, title: &str, value: &str, hint: &str, palette: ThemePalette) {
+    egui::Frame::group(ui.style())
+        .fill(palette.card)
+        .stroke(egui::Stroke::new(1.0, palette.border))
+        .inner_margin(egui::Margin::same(12.0))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.set_min_height(78.0);
+            ui.vertical(|ui| {
+                ui.label(egui::RichText::new(title).color(palette.text_secondary).size(12.0));
+                ui.label(egui::RichText::new(value).size(27.0).strong());
+                ui.label(egui::RichText::new(hint).color(palette.text_secondary).size(10.0));
+            });
         });
-    });
 }
 
-fn grid_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context) {
+fn grid_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: ThemePalette) {
     let width = ui.available_width();
     let cols = ((width / 190.0).floor() as usize).max(1);
     let mut i = 0;
@@ -281,7 +340,7 @@ fn grid_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context) {
             for _ in 0..cols {
                 if i >= app.current_tools.len() { break; }
                 let tool = app.current_tools[i].clone();
-                tool_card(ui, app, ctx, &tool, i);
+                tool_card(ui, app, ctx, &tool, i, palette);
                 i += 1;
             }
         });
@@ -289,8 +348,12 @@ fn grid_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context) {
     }
 }
 
-fn tool_card(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, tool: &Tool, idx: usize) {
-    egui::Frame::group(ui.style()).show(ui, |ui| {
+fn tool_card(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, tool: &Tool, idx: usize, palette: ThemePalette) {
+    egui::Frame::group(ui.style())
+        .fill(palette.card)
+        .stroke(egui::Stroke::new(1.0, palette.border))
+        .inner_margin(egui::Margin::same(12.0))
+        .show(ui, |ui| {
         ui.set_min_width(165.0);
         ui.set_max_width(230.0);
         ui.horizontal(|ui| {
