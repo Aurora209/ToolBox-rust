@@ -14,7 +14,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                 ui.label(egui::RichText::new("▣").size(25.0).color(egui::Color32::from_rgb(35, 128, 245)));
                 ui.vertical(|ui| {
                     ui.heading("便携软件管理箱");
-                    ui.label(egui::RichText::new("PORTABLE SOFTWARE MANAGER").size(9.0).weak());
+                    ui.label(egui::RichText::new("PORTABLE SOFTWARE MANAGER").size(9.0).color(palette.text_secondary));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button(if dark { "☀ 浅色模式" } else { "☾ 深色模式" }).clicked() {
@@ -54,7 +54,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
         .frame(egui::Frame::default().fill(palette.sidebar).inner_margin(egui::Margin::same(14.0)))
         .show(ctx, |ui| {
             ui.add_space(4.0);
-            ui.label(egui::RichText::new("工具库").size(11.0).weak().strong());
+            ui.label(egui::RichText::new("工具库").size(11.0).color(palette.text_secondary).strong());
             ui.add_space(6.0);
             nav_button(ui, "▦  所有工具", app.showing_all, || {
                 app.showing_all = true;
@@ -63,12 +63,12 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             });
 
             ui.add_space(10.0);
-            ui.label(egui::RichText::new("分类").size(11.0).weak().strong());
+            ui.label(egui::RichText::new("分类").size(11.0).color(palette.text_secondary).strong());
             ui.add_space(4.0);
             let categories = app.config.get_categories();
             if categories.is_empty() {
                 ui.label(egui::RichText::new("暂无分类").color(palette.text_secondary).size(12.0));
-                if ui.add(egui::Button::new("＋ 添加分类").fill(palette.accent)).clicked() {
+                if primary_button(ui, "＋ 添加分类", palette).clicked() {
                     app.show_category_settings = true;
                 }
             } else {
@@ -93,15 +93,15 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
 
             ui.add_space(14.0);
             ui.separator();
-            ui.label(egui::RichText::new("管理").size(11.0).weak().strong());
+            ui.label(egui::RichText::new("管理").size(11.0).color(palette.text_secondary).strong());
             if ui.button("⚙  分类设置").clicked() { app.show_category_settings = true; }
             if ui.button("◷  工具记录").clicked() { app.show_tools_record = true; }
             if ui.button("▤  压缩包管理").clicked() { app.show_archive_manager = true; }
             if ui.button("☷  自动记录设置").clicked() { app.show_auto_record_settings = true; }
             if ui.button("?  使用帮助").clicked() { app.show_welcome = true; }
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                ui.label(egui::RichText::new("Rust · egui").size(10.0).weak());
-                ui.label(egui::RichText::new("本地便携工具管理").size(10.0).weak());
+                ui.label(egui::RichText::new("Rust · egui").size(10.0).color(palette.text_secondary));
+                ui.label(egui::RichText::new("本地便携工具管理").size(10.0).color(palette.text_secondary));
             });
         });
 
@@ -111,10 +111,10 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.heading(if app.showing_all { "所有工具" } else { app.current_category_name.as_str() });
-                    ui.label(egui::RichText::new("管理你的软件收藏，快速启动并整理常用工具").weak());
+                    ui.label(egui::RichText::new("管理你的软件收藏，快速启动并整理常用工具").color(palette.text_secondary));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(egui::Button::new("＋ 导入文件").fill(palette.accent)).clicked() { app.show_import_files = true; }
+                    if primary_button(ui, "＋ 导入文件", palette).clicked() { app.show_import_files = true; }
                     ui.selectable_value(&mut app.drag_action, DragAction::Copy, "复制导入");
                     ui.selectable_value(&mut app.drag_action, DragAction::Move, "移动导入");
                     if !app.selected_tool_paths.is_empty() {
@@ -185,7 +185,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                             ui.add_space(4.0);
                             ui.heading("这里还没有工具");
                             ui.label(egui::RichText::new("导入文件，或选择其他分类查看工具").color(palette.text_secondary));
-                            if ui.add(egui::Button::new("＋ 导入工具").fill(palette.accent)).clicked() {
+                            if primary_button(ui, "＋ 导入工具", palette).clicked() {
                                 app.show_import_files = true;
                             }
                             ui.add_space(12.0);
@@ -261,11 +261,6 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
     } else {
         egui::Color32::from_rgb(31, 42, 58)
     };
-    let secondary_text = if dark {
-        egui::Color32::from_rgb(159, 174, 194)
-    } else {
-        egui::Color32::from_rgb(93, 108, 127)
-    };
     style.visuals.override_text_color = Some(primary_text);
     style.visuals.hyperlink_color = if dark {
         egui::Color32::from_rgb(112, 185, 255)
@@ -275,13 +270,11 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
     style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, primary_text);
     style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, primary_text);
     style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, primary_text);
-    style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, primary_text);
+    style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
     style.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(
         1.0,
         if dark { egui::Color32::from_rgb(52, 66, 87) } else { egui::Color32::from_rgb(207, 217, 229) },
     );
-    let _ = secondary_text;
-
     if dark {
         style.visuals.window_fill = egui::Color32::from_rgb(24, 31, 46);
         style.visuals.panel_fill = egui::Color32::from_rgb(19, 27, 42);
@@ -308,6 +301,13 @@ fn apply_theme(ctx: &egui::Context, dark: bool) {
     style.visuals.widgets.hovered.rounding = egui::Rounding::same(8.0);
     style.visuals.widgets.active.rounding = egui::Rounding::same(8.0);
     ctx.set_style(style);
+}
+
+fn primary_button(ui: &mut egui::Ui, label: &str, palette: ThemePalette) -> egui::Response {
+    ui.add(
+        egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE))
+            .fill(palette.accent),
+    )
 }
 
 fn nav_button(ui: &mut egui::Ui, label: &str, selected: bool, on_click: impl FnOnce()) {
@@ -365,20 +365,20 @@ fn tool_card(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, tool: &Tool,
             ui.label(egui::RichText::new(crate::icons::get_tool_icon(&tool.path, &tool.name, &tool.type_category, &tool.ext)).size(26.0));
             ui.vertical(|ui| {
                 ui.label(egui::RichText::new(&tool.name).strong());
-                ui.label(egui::RichText::new(format!("{} · {}", tool.category, tool.type_category)).weak().size(10.0));
+                ui.label(egui::RichText::new(format!("{} · {}", tool.category, tool.type_category)).color(palette.text_secondary).size(10.0));
             });
         });
         ui.add_space(4.0);
         if !tool.note.is_empty() {
-            ui.label(egui::RichText::new(&tool.note).weak().small());
+            ui.label(egui::RichText::new(&tool.note).color(palette.text_secondary).small());
         }
         let version_line = if tool.version.is_empty() {
             tool.size.clone()
         } else {
             format!("{} · {}", tool.version, tool.size)
         };
-        ui.label(egui::RichText::new(version_line).weak().small());
-        ui.add(egui::Label::new(egui::RichText::new(&tool.path).weak().small()).truncate());
+        ui.label(egui::RichText::new(version_line).color(palette.text_secondary).small());
+        ui.add(egui::Label::new(egui::RichText::new(&tool.path).color(palette.text_secondary).small()).truncate());
         ui.separator();
         ui.horizontal(|ui| {
             if ui.small_button("▶ 运行").clicked() { app.run_tool(tool); }
