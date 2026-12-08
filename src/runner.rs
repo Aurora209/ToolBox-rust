@@ -15,7 +15,8 @@ pub fn run_or_extract(app: &mut crate::App, tool: &Tool) {
         .unwrap_or("")
         .to_lowercase();
 
-    let archives = [".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz"];
+    // Path::extension() 返回不带点的扩展名。
+    let archives = ["zip", "rar", "7z", "tar", "gz", "bz2", "xz"];
 
     if archives.iter().any(|a| a == &ext) {
         // 压缩包：提示使用压缩包管理
