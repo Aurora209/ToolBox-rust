@@ -40,9 +40,9 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                 ui.separator();
                 ui.label(&app.status_msg);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(if app.auto_record { "自动记录：开启" } else { "自动记录：关闭" });
+                    ui.label(egui::RichText::new(if app.auto_record { "自动记录：开启" } else { "自动记录：关闭" }).color(palette.text_secondary));
                     ui.separator();
-                    ui.label(format!("存储位置：{}", app.storage_path.display()));
+                    ui.label(egui::RichText::new(format!("存储位置：{}", app.storage_path.display())).color(palette.text_secondary));
                 });
             });
         });
@@ -195,7 +195,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     match app.display_mode {
                         DisplayMode::Grid => grid_view(ui, app, ctx, palette),
-                        DisplayMode::List => list_view(ui, app, ctx),
+                        DisplayMode::List => list_view(ui, app, ctx, palette),
                     }
                 });
             }
@@ -409,7 +409,7 @@ fn tool_card(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, tool: &Tool,
     });
 }
 
-fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context) {
+fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: ThemePalette) {
     egui::Grid::new("tool_list_grid").striped(true).min_col_width(65.0).show(ui, |ui| {
         ui.strong("名称"); ui.strong("分类"); ui.strong("类型"); ui.strong("大小"); ui.strong("路径"); ui.strong("操作"); ui.end_row();
         for i in 0..app.current_tools.len() {
@@ -423,7 +423,7 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context) {
                 ui.label(egui::RichText::new(crate::icons::get_tool_icon(&tool.path, &tool.name, &tool.type_category, &tool.ext)).size(20.0));
                 ui.vertical(|ui| {
                     ui.label(egui::RichText::new(&tool.name).strong());
-                    if !tool.note.is_empty() { ui.label(egui::RichText::new(&tool.note).weak().small()); }
+                    if !tool.note.is_empty() { ui.label(egui::RichText::new(&tool.note).color(palette.text_secondary).small()); }
                 });
             });
             ui.label(&tool.category);
