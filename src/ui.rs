@@ -101,10 +101,6 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             if nav_action(ui, "压缩包管理", "archive", false, palette).clicked() { app.show_archive_manager = true; }
             if nav_action(ui, "自动记录设置", "sliders", false, palette).clicked() { app.show_auto_record_settings = true; }
             if nav_action(ui, "使用帮助", "help", false, palette).clicked() { app.show_welcome = true; }
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                ui.label(egui::RichText::new("Rust · egui").size(10.0).color(palette.text_secondary));
-                ui.label(egui::RichText::new("本地便携工具管理").size(10.0).color(palette.text_secondary));
-            });
         });
 
     egui::CentralPanel::default()
