@@ -718,8 +718,21 @@ fn category_settings_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette)
 
 fn tools_record_dialog(ctx: &egui::Context, app: &mut App) {
     egui::Window::new("工具使用记录").default_size([700.0, 420.0]).show(ctx, |ui| {
+        if let Some(warning) = app.tools_record.load_warning() {
+            ui.colored_label(ui.visuals().warn_fg_color, "使用记录文件无法识别，已暂停自动保存以保护原始文件。");
+            ui.label(warning);
+            ui.label("请先备份 tools_record.json，再检查文件内容。程序不会用空记录覆盖它。");
+            ui.separator();
+        }
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(format!("累计启动次数：{}", app.tools_record.records.values().map(|r| u64::from(r.usage_count)).sum::<u64>())).strong());
+            if ui.button("打开记录文件夹").clicked() {
+                let _ = open::that(crate::config::app_dir());
+            }
+        });
         egui::ScrollArea::vertical().show(ui, |ui| {
             egui::Grid::new("usage_records").striped(true).show(ui, |ui| {
+                ui.strong("工具名称"); ui.strong("分类"); ui.strong("启动次数"); ui.strong("最后启动"); ui.end_row();
                 for rec in app.tools_record.records.values() {
                     ui.label(&rec.name); ui.label(&rec.category); ui.label(format!("{} 次", rec.usage_count)); ui.label(&rec.last_used); ui.end_row();
                 }
