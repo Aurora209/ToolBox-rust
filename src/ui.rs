@@ -3,7 +3,7 @@ use crate::model::{DisplayMode, DragAction, Tool};
 use eframe::egui;
 
 pub fn main_panel(app: &mut App, ctx: &egui::Context) {
-    let mut dark = app.config.get_bool("General", "dark_theme", false);
+    let dark = app.config.get_bool("General", "dark_theme", false);
     apply_theme(ctx, dark);
     let palette = theme_palette(dark);
 
@@ -11,21 +11,20 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
         .frame(egui::Frame::default().fill(palette.header).inner_margin(egui::Margin::symmetric(18.0, 12.0)))
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("▣").size(25.0).color(egui::Color32::from_rgb(35, 128, 245)));
+                icon_tile(ui, "grid", palette, 36.0);
                 ui.vertical(|ui| {
-                    ui.heading("便携软件管理箱");
+                    ui.label(egui::RichText::new("便携软件管理箱").size(20.0).strong().color(palette.text));
                     ui.label(egui::RichText::new("PORTABLE SOFTWARE MANAGER").size(9.0).color(palette.text_secondary));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(if dark { "☀ 浅色模式" } else { "☾ 深色模式" }).clicked() {
-                        dark = !dark;
-                        app.config.set("General", "dark_theme", if dark { "1" } else { "0" });
-                        let _ = app.config.save();
-                        apply_theme(ctx, dark);
+                    if ui.button(if dark { "切换浅色" } else { "切换深色" }).clicked() {
+                        app.config.set("General", "dark_theme", if dark { "0" } else { "1" });
+                        if let Err(e) = app.config.save() { app.status_msg = format!("主题保存失败：{}", e); }
+                        ctx.request_repaint();
                     }
                     ui.separator();
                     ui.colored_label(
-                        if app.auto_record { egui::Color32::from_rgb(30, 170, 110) } else { egui::Color32::GRAY },
+                        if app.auto_record { palette.success } else { palette.text_secondary },
                         if app.auto_record { "● 自动记录已开启" } else { "○ 自动记录已关闭" },
                     );
                 });
@@ -36,7 +35,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
         .frame(egui::Frame::default().fill(palette.status).inner_margin(egui::Margin::symmetric(16.0, 8.0)))
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(format!("共 {} 个工具", app.current_tools.len())).strong());
+                ui.label(egui::RichText::new(format!("共 {} 个工具", app.current_tools.len())).strong().color(palette.text));
                 ui.separator();
                 ui.label(&app.status_msg);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -49,14 +48,14 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
 
     egui::SidePanel::left("navigation")
         .resizable(true)
-        .default_width(205.0)
+        .default_width(218.0)
         .min_width(175.0)
         .frame(egui::Frame::default().fill(palette.sidebar).inner_margin(egui::Margin::same(14.0)))
         .show(ctx, |ui| {
             ui.add_space(4.0);
             ui.label(egui::RichText::new("工具库").size(11.0).color(palette.text_secondary).strong());
             ui.add_space(6.0);
-            nav_button(ui, "▦  所有工具", app.showing_all, || {
+            nav_button(ui, "所有工具", "grid", app.showing_all, palette, || {
                 app.showing_all = true;
                 app.selected_category = None;
                 app.refresh_tools();
@@ -74,7 +73,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             } else {
                 for (i, cat) in categories.iter().enumerate() {
                     let selected = app.selected_category.as_deref() == Some(cat.as_str()) && !app.showing_all;
-                    nav_button(ui, &format!("▸  {}", cat), selected, || {
+                    nav_button(ui, cat, "folder", selected, palette, || {
                         app.showing_all = false;
                         app.selected_category = Some(cat.clone());
                         app.refresh_tools();
@@ -82,7 +81,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                     for sub in app.config.get_subcategories((i + 1) as i64) {
                         let full = format!("{}/{}", cat, sub);
                         let selected = app.selected_category.as_deref() == Some(full.as_str()) && !app.showing_all;
-                        nav_button(ui, &format!("    · {}", sub), selected, || {
+                        nav_button(ui, &format!("  {}", sub), "folder", selected, palette, || {
                             app.showing_all = false;
                             app.selected_category = Some(full.clone());
                             app.refresh_tools();
@@ -94,11 +93,11 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             ui.add_space(14.0);
             ui.separator();
             ui.label(egui::RichText::new("管理").size(11.0).color(palette.text_secondary).strong());
-            if ui.button("⚙  分类设置").clicked() { app.show_category_settings = true; }
-            if ui.button("◷  工具记录").clicked() { app.show_tools_record = true; }
-            if ui.button("▤  压缩包管理").clicked() { app.show_archive_manager = true; }
-            if ui.button("☷  自动记录设置").clicked() { app.show_auto_record_settings = true; }
-            if ui.button("?  使用帮助").clicked() { app.show_welcome = true; }
+            if nav_action(ui, "分类设置", "folder", false, palette).clicked() { app.show_category_settings = true; }
+            if nav_action(ui, "工具记录", "clock", false, palette).clicked() { app.show_tools_record = true; }
+            if nav_action(ui, "压缩包管理", "archive", false, palette).clicked() { app.show_archive_manager = true; }
+            if nav_action(ui, "自动记录设置", "sliders", false, palette).clicked() { app.show_auto_record_settings = true; }
+            if nav_action(ui, "使用帮助", "help", false, palette).clicked() { app.show_welcome = true; }
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                 ui.label(egui::RichText::new("Rust · egui").size(10.0).color(palette.text_secondary));
                 ui.label(egui::RichText::new("本地便携工具管理").size(10.0).color(palette.text_secondary));
@@ -110,7 +109,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.heading(if app.showing_all { "所有工具" } else { app.current_category_name.as_str() });
+                    ui.label(egui::RichText::new(if app.showing_all { "所有工具" } else { app.current_category_name.as_str() }).size(24.0).strong().color(palette.text));
                     ui.label(egui::RichText::new("管理你的软件收藏，快速启动并整理常用工具").color(palette.text_secondary));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -134,8 +133,11 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             ui.horizontal_wrapped(|ui| {
                 ui.label("搜索");
                 let response = ui.add_sized(
-                    [230.0, 30.0],
-                    egui::TextEdit::singleline(&mut app.search_query).hint_text("名称、备注或文件路径"),
+                    [250.0, 34.0],
+                    egui::TextEdit::singleline(&mut app.search_query)
+                        .text_color(palette.text)
+                        .margin(egui::Margin::symmetric(10.0, 7.0))
+                        .hint_text(egui::RichText::new("名称、备注或文件路径").color(palette.text_secondary)),
                 );
                 if response.changed() { app.refresh_tools(); }
                 if ui.button("清空").clicked() {
@@ -144,7 +146,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                 }
                 ui.separator();
                 ui.label("类型");
-                egui::ComboBox::from_id_source("type_filter")
+                egui::ComboBox::from_id_salt("type_filter")
                     .selected_text(&app.type_filter)
                     .show_ui(ui, |ui| {
                         for v in ["全部", "可执行文件", "脚本文件", "注册表", "快捷方式", "压缩包", "文档", "其他"] {
@@ -154,26 +156,27 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                         }
                     });
                 ui.separator();
-                ui.selectable_value(&mut app.display_mode, DisplayMode::Grid, "▦ 图标");
-                ui.selectable_value(&mut app.display_mode, DisplayMode::List, "☷ 列表");
+                ui.selectable_value(&mut app.display_mode, DisplayMode::Grid, "卡片");
+                ui.selectable_value(&mut app.display_mode, DisplayMode::List, "列表");
             });
             ui.add_space(12.0);
 
             let total = app.current_tools.len();
             let archives = app.current_tools.iter().filter(|t| t.type_category == "压缩包").count();
             let shortcuts = app.current_tools.iter().filter(|t| t.ext.eq_ignore_ascii_case(".lnk")).count();
-            let records = app.tools_record.records.len();
+            let records: u64 = app.tools_record.records.values().map(|r| u64::from(r.usage_count)).sum();
             ui.columns(4, |cols| {
-                metric_card(&mut cols[0], "工具总数", &total.to_string(), "当前筛选结果", palette);
-                metric_card(&mut cols[1], "使用记录", &records.to_string(), "累计启动记录", palette);
-                metric_card(&mut cols[2], "快捷方式", &shortcuts.to_string(), "当前列表中的快捷方式", palette);
-                metric_card(&mut cols[3], "压缩包", &archives.to_string(), "当前列表中的压缩包", palette);
+                metric_card(&mut cols[0], "当前工具", &total.to_string(), "当前筛选结果", "grid", palette);
+                metric_card(&mut cols[1], "启动次数", &records.to_string(), "全部累计启动次数", "clock", palette);
+                metric_card(&mut cols[2], "快捷方式", &shortcuts.to_string(), "当前筛选结果", "link", palette);
+                metric_card(&mut cols[3], "压缩包", &archives.to_string(), "当前筛选结果", "archive", palette);
             });
             ui.add_space(14.0);
 
             if app.current_tools.is_empty() {
                 egui::Frame::group(ui.style())
                     .fill(palette.card)
+                    .rounding(egui::Rounding::same(12.0))
                     .stroke(egui::Stroke::new(1.0, palette.border))
                     .inner_margin(egui::Margin::same(22.0))
                     .show(ui, |ui| {
@@ -181,12 +184,32 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                         ui.set_min_height(150.0);
                         ui.vertical_centered(|ui| {
                             ui.add_space(20.0);
-                            ui.label(egui::RichText::new("▦").size(42.0).color(palette.text_secondary));
+                            icon_tile(ui, "folder", palette, 64.0);
                             ui.add_space(4.0);
-                            ui.heading("这里还没有工具");
-                            ui.label(egui::RichText::new("导入文件，或选择其他分类查看工具").color(palette.text_secondary));
-                            if primary_button(ui, "＋ 导入工具", palette).clicked() {
-                                app.show_import_files = true;
+                            let filtering = !app.search_query.is_empty() || app.type_filter != "全部";
+                            let no_categories = app.config.get_categories().is_empty();
+                            let (title, description, action) = if filtering {
+                                ("没有匹配的工具", "尝试其他关键词，或清除当前筛选条件。", "清除筛选")
+                            } else if no_categories {
+                                ("建立你的工具库", "先创建一个分类，再添加常用软件或拖入文件。", "创建分类")
+                            } else if app.showing_all {
+                                ("这里还没有工具", "请先在左侧选择一个分类，再导入文件。", "查看分类设置")
+                            } else {
+                                ("这个分类还没有工具", "点击导入，或将文件拖入当前分类。", "导入工具")
+                            };
+                            ui.label(egui::RichText::new(title).size(20.0).strong().color(palette.text));
+                            ui.label(egui::RichText::new(description).color(palette.text_secondary));
+                            ui.add_space(6.0);
+                            if primary_button(ui, action, palette).clicked() {
+                                if filtering {
+                                    app.search_query.clear();
+                                    app.type_filter = "全部".into();
+                                    app.refresh_tools();
+                                } else if no_categories || app.showing_all {
+                                    app.show_category_settings = true;
+                                } else {
+                                    app.show_import_files = true;
+                                }
                             }
                             ui.add_space(12.0);
                         });
@@ -222,6 +245,12 @@ struct ThemePalette {
     border: egui::Color32,
     accent: egui::Color32,
     text_secondary: egui::Color32,
+    text: egui::Color32,
+    tint: egui::Color32,
+    input: egui::Color32,
+    hover: egui::Color32,
+    success: egui::Color32,
+    icon: egui::Color32,
 }
 
 fn theme_palette(dark: bool) -> ThemePalette {
@@ -233,8 +262,14 @@ fn theme_palette(dark: bool) -> ThemePalette {
             content: egui::Color32::from_rgb(13, 20, 34),
             card: egui::Color32::from_rgb(22, 31, 48),
             border: egui::Color32::from_rgb(52, 66, 87),
-            accent: egui::Color32::from_rgb(45, 135, 220),
-            text_secondary: egui::Color32::from_rgb(159, 174, 194),
+            accent: egui::Color32::from_rgb(23, 105, 194),
+            text_secondary: egui::Color32::from_rgb(166, 182, 203),
+            text: egui::Color32::from_rgb(238, 243, 250),
+            tint: egui::Color32::from_rgb(31, 60, 93),
+            input: egui::Color32::from_rgb(25, 36, 54),
+            hover: egui::Color32::from_rgb(41, 54, 75),
+            success: egui::Color32::from_rgb(88, 211, 159),
+            icon: egui::Color32::from_rgb(123, 190, 255),
         }
     } else {
         ThemePalette {
@@ -244,103 +279,169 @@ fn theme_palette(dark: bool) -> ThemePalette {
             content: egui::Color32::from_rgb(243, 247, 252),
             card: egui::Color32::from_rgb(255, 255, 255),
             border: egui::Color32::from_rgb(207, 217, 229),
-            accent: egui::Color32::from_rgb(38, 126, 211),
-            text_secondary: egui::Color32::from_rgb(93, 108, 127),
+            accent: egui::Color32::from_rgb(20, 99, 190),
+            text_secondary: egui::Color32::from_rgb(82, 98, 119),
+            text: egui::Color32::from_rgb(27, 39, 56),
+            tint: egui::Color32::from_rgb(221, 235, 251),
+            input: egui::Color32::WHITE,
+            hover: egui::Color32::from_rgb(232, 239, 248),
+            success: egui::Color32::from_rgb(17, 116, 79),
+            icon: egui::Color32::from_rgb(20, 99, 190),
         }
     }
 }
 
 fn apply_theme(ctx: &egui::Context, dark: bool) {
+    let p = theme_palette(dark);
     let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing = egui::vec2(10.0, 8.0);
+    style.spacing.item_spacing = egui::vec2(9.0, 8.0);
     style.spacing.button_padding = egui::vec2(12.0, 7.0);
+    style.spacing.interact_size.y = 32.0;
+    style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
+    style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
+    style.text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(20.0));
     style.visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
-
-    let primary_text = if dark {
-        egui::Color32::from_rgb(232, 238, 247)
-    } else {
-        egui::Color32::from_rgb(31, 42, 58)
-    };
-    style.visuals.override_text_color = Some(primary_text);
-    style.visuals.hyperlink_color = if dark {
-        egui::Color32::from_rgb(112, 185, 255)
-    } else {
-        egui::Color32::from_rgb(30, 112, 198)
-    };
-    style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, primary_text);
-    style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, primary_text);
-    style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, primary_text);
-    style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
-    style.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(
-        1.0,
-        if dark { egui::Color32::from_rgb(52, 66, 87) } else { egui::Color32::from_rgb(207, 217, 229) },
-    );
-    if dark {
-        style.visuals.window_fill = egui::Color32::from_rgb(24, 31, 46);
-        style.visuals.panel_fill = egui::Color32::from_rgb(19, 27, 42);
-        style.visuals.extreme_bg_color = egui::Color32::from_rgb(13, 20, 34);
-        style.visuals.faint_bg_color = egui::Color32::from_rgb(27, 37, 55);
-        style.visuals.code_bg_color = egui::Color32::from_rgb(27, 37, 55);
-        style.visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(39, 49, 67);
-        style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(51, 66, 91);
-        style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(34, 111, 181);
-    } else {
-        style.visuals.window_fill = egui::Color32::from_rgb(255, 255, 255);
-        style.visuals.panel_fill = egui::Color32::from_rgb(243, 247, 252);
-        style.visuals.extreme_bg_color = egui::Color32::from_rgb(255, 255, 255);
-        style.visuals.faint_bg_color = egui::Color32::from_rgb(235, 241, 248);
-        style.visuals.code_bg_color = egui::Color32::from_rgb(235, 241, 248);
-        style.visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(232, 238, 246);
-        style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(218, 233, 249);
-        style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(193, 224, 250);
+    let v = &mut style.visuals;
+    // Strong text uses active.fg_stroke in egui 0.29. Never set it to white in light mode.
+    v.override_text_color = None;
+    v.window_fill = p.card;
+    v.panel_fill = p.content;
+    v.extreme_bg_color = p.input;
+    v.faint_bg_color = p.hover;
+    v.code_bg_color = p.input;
+    v.hyperlink_color = p.icon;
+    v.selection.bg_fill = p.tint;
+    v.selection.stroke = egui::Stroke::new(1.0, p.icon);
+    v.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, p.text);
+    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, p.border);
+    v.widgets.noninteractive.bg_fill = p.card;
+    v.widgets.noninteractive.weak_bg_fill = p.card;
+    v.widgets.noninteractive.rounding = egui::Rounding::same(10.0);
+    for (widget, fill, stroke) in [
+        (&mut v.widgets.inactive, p.card, p.border),
+        (&mut v.widgets.hovered, p.hover, p.icon),
+        (&mut v.widgets.active, p.tint, p.icon),
+        (&mut v.widgets.open, p.hover, p.border),
+    ] {
+        widget.bg_fill = fill;
+        widget.weak_bg_fill = fill;
+        widget.bg_stroke = egui::Stroke::new(1.0, stroke);
+        widget.fg_stroke = egui::Stroke::new(1.0, p.text);
+        widget.rounding = egui::Rounding::same(8.0);
+        widget.expansion = 0.0;
     }
-
-    style.visuals.selection.bg_fill = egui::Color32::from_rgb(45, 135, 220);
-    style.visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
-    style.visuals.widgets.inactive.rounding = egui::Rounding::same(8.0);
-    style.visuals.widgets.hovered.rounding = egui::Rounding::same(8.0);
-    style.visuals.widgets.active.rounding = egui::Rounding::same(8.0);
     ctx.set_style(style);
 }
 
 fn primary_button(ui: &mut egui::Ui, label: &str, palette: ThemePalette) -> egui::Response {
-    ui.add(
-        egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE))
-            .fill(palette.accent),
-    )
+    ui.add(egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE))
+        .fill(palette.accent)
+        .stroke(egui::Stroke::NONE)
+        .rounding(egui::Rounding::same(8.0)))
 }
 
-fn nav_button(ui: &mut egui::Ui, label: &str, selected: bool, on_click: impl FnOnce()) {
-    let response = ui.add_sized([ui.available_width(), 32.0], egui::Button::new(label).selected(selected));
-    if response.clicked() { on_click(); }
+fn nav_action(ui: &mut egui::Ui, label: &str, icon: &str, selected: bool, p: ThemePalette) -> egui::Response {
+    let color = if selected { p.icon } else { p.text };
+    let text = egui::RichText::new(format!("　　{}", label)).color(color).size(13.0);
+    let width = ui.available_width();
+    let response = ui.scope(|ui| {
+        let style = ui.style_mut();
+        style.visuals.widgets.inactive.weak_bg_fill = p.sidebar;
+        style.visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+        style.visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+        style.visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
+        let mut button = egui::Button::new(text).rounding(egui::Rounding::same(8.0));
+        if selected {
+            button = button.fill(p.tint).stroke(egui::Stroke::NONE);
+        }
+        ui.add_sized([width, 36.0], button)
+    }).inner;
+    if ui.is_rect_visible(response.rect) {
+        if selected {
+            let bar = egui::Rect::from_center_size(
+                egui::pos2(response.rect.left() + 3.0, response.rect.center().y),
+                egui::vec2(3.0, 19.0));
+            ui.painter().rect_filled(bar, 1.5, p.icon);
+        }
+        draw_icon(ui.painter(), egui::pos2(response.rect.left() + 19.0, response.rect.center().y), 15.0, icon, color);
+    }
+    response
 }
 
-fn metric_card(ui: &mut egui::Ui, title: &str, value: &str, hint: &str, palette: ThemePalette) {
-    egui::Frame::group(ui.style())
-        .fill(palette.card)
-        .stroke(egui::Stroke::new(1.0, palette.border))
-        .inner_margin(egui::Margin::same(12.0))
+fn nav_button(ui: &mut egui::Ui, label: &str, icon: &str, selected: bool, p: ThemePalette, on_click: impl FnOnce()) {
+    if nav_action(ui, label, icon, selected, p).clicked() { on_click(); }
+}
+
+// Native vector icons: no emoji font or external assets required.
+fn draw_icon(painter: &egui::Painter, center: egui::Pos2, size: f32, icon: &str, color: egui::Color32) {
+    let at = |x: f32, y: f32| center + egui::vec2(x * size, y * size);
+    let stroke = egui::Stroke::new((size / 10.0).max(1.3), color);
+    let line = |x1, y1, x2, y2| { painter.line_segment([at(x1,y1), at(x2,y2)], stroke); };
+    let rect = |x1, y1, x2, y2| { painter.rect_stroke(egui::Rect::from_min_max(at(x1,y1),at(x2,y2)), 2.0, stroke); };
+    match icon {
+        "grid" => {
+            for x in [-0.43, 0.06] { for y in [-0.43, 0.06] { rect(x, y, x+0.36, y+0.36); } }
+        }
+        "folder" => {
+            painter.add(egui::Shape::line(vec![at(-0.46,0.34),at(-0.46,-0.34),at(-0.08,-0.34),at(0.03,-0.19),at(0.46,-0.19),at(0.46,0.34),at(-0.46,0.34)],stroke));
+        }
+        "clock" => {
+            painter.circle_stroke(center, size*0.44, stroke);
+            line(0.0,-0.26,0.0,0.03); line(0.0,0.03,0.23,0.17);
+        }
+        "archive" => {
+            rect(-0.44,-0.19,0.44,0.40); rect(-0.49,-0.40,0.49,-0.19); line(-0.13,0.02,0.13,0.02);
+        }
+        "link" => {
+            rect(-0.47,-0.27,-0.03,0.27); rect(0.03,-0.27,0.47,0.27); line(-0.15,0.0,0.15,0.0);
+        }
+        "sliders" => {
+            for (y,x) in [(-0.31,-0.15),(0.0,0.19),(0.31,-0.02)] {
+                line(-0.43,y,0.43,y); painter.circle_filled(at(x,y),size*0.12,color);
+            }
+        }
+        _ => {
+            painter.circle_stroke(center,size*0.45,stroke);
+            painter.text(center,egui::Align2::CENTER_CENTER,"?",egui::FontId::proportional(size*0.74),color);
+        }
+    }
+}
+
+fn icon_tile(ui: &mut egui::Ui, icon: &str, p: ThemePalette, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size,size),egui::Sense::hover());
+    ui.painter().rect_filled(rect, egui::Rounding::same(size*0.25),p.tint);
+    draw_icon(ui.painter(),rect.center(),size*0.48,icon,p.icon);
+}
+
+fn metric_card(ui: &mut egui::Ui, title: &str, value: &str, hint: &str, icon: &str, p: ThemePalette) {
+    egui::Frame::group(ui.style()).fill(p.card)
+        .rounding(egui::Rounding::same(12.0))
+        .stroke(egui::Stroke::new(1.0,p.border))
+        .inner_margin(egui::Margin::same(14.0))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.set_min_height(78.0);
-            ui.vertical(|ui| {
-                ui.label(egui::RichText::new(title).color(palette.text_secondary).size(12.0));
-                ui.label(egui::RichText::new(value).size(27.0).strong());
-                ui.label(egui::RichText::new(hint).color(palette.text_secondary).size(10.0));
+            ui.set_min_height(86.0);
+            ui.horizontal(|ui| {
+                icon_tile(ui, icon, p, 27.0);
+                ui.label(egui::RichText::new(title).color(p.text_secondary).size(12.0));
             });
+            ui.label(egui::RichText::new(value).size(29.0).strong().color(p.text));
+            ui.label(egui::RichText::new(hint).color(p.text_secondary).size(11.0));
         });
 }
 
 fn grid_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: ThemePalette) {
     let width = ui.available_width();
-    let cols = ((width / 190.0).floor() as usize).max(1);
+    let gap = ui.spacing().item_spacing.x;
+    let cols = (((width + gap) / (225.0 + gap)).floor() as usize).max(1);
+    let card_width = ((width - gap * (cols.saturating_sub(1) as f32)) / cols as f32 - 26.0).max(150.0);
     let mut i = 0;
     while i < app.current_tools.len() {
         ui.horizontal(|ui| {
             for _ in 0..cols {
                 if i >= app.current_tools.len() { break; }
                 let tool = app.current_tools[i].clone();
-                tool_card(ui, app, ctx, &tool, i, palette);
+                ui.push_id(&tool.path, |ui| { tool_card(ui, app, ctx, &tool, i, palette, card_width); });
                 i += 1;
             }
         });
@@ -348,21 +449,22 @@ fn grid_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: The
     }
 }
 
-fn tool_card(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, tool: &Tool, idx: usize, palette: ThemePalette) {
+fn tool_card(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, tool: &Tool, idx: usize, palette: ThemePalette, card_width: f32) {
     egui::Frame::group(ui.style())
         .fill(palette.card)
+        .rounding(egui::Rounding::same(12.0))
         .stroke(egui::Stroke::new(1.0, palette.border))
         .inner_margin(egui::Margin::same(12.0))
         .show(ui, |ui| {
-        ui.set_min_width(165.0);
-        ui.set_max_width(230.0);
+        ui.set_width(card_width);
+        ui.set_min_height(112.0);
         ui.horizontal(|ui| {
             let mut selected = app.selected_tool_paths.contains(&tool.path);
             if ui.checkbox(&mut selected, "").changed() {
                 if selected { app.selected_tool_paths.insert(tool.path.clone()); }
                 else { app.selected_tool_paths.remove(&tool.path); }
             }
-            ui.label(egui::RichText::new(crate::icons::get_tool_icon(&tool.path, &tool.name, &tool.type_category, &tool.ext)).size(26.0));
+            icon_tile(ui, if tool.type_category == "压缩包" { "archive" } else if tool.type_category == "快捷方式" { "link" } else { "grid" }, palette, 34.0);
             ui.vertical(|ui| {
                 ui.label(egui::RichText::new(&tool.name).strong());
                 ui.label(egui::RichText::new(format!("{} · {}", tool.category, tool.type_category)).color(palette.text_secondary).size(10.0));
@@ -381,7 +483,7 @@ fn tool_card(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, tool: &Tool,
         ui.add(egui::Label::new(egui::RichText::new(&tool.path).color(palette.text_secondary).small()).truncate());
         ui.separator();
         ui.horizontal(|ui| {
-            if ui.small_button("▶ 运行").clicked() { app.run_tool(tool); }
+            if ui.small_button("运行").clicked() { app.run_tool(tool); }
             if ui.small_button("⋯").clicked() { app.context_menu_tool = if app.context_menu_tool == Some(idx) { None } else { Some(idx) }; }
         });
         if app.context_menu_tool == Some(idx) {
@@ -411,7 +513,7 @@ fn tool_card(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, tool: &Tool,
 
 fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: ThemePalette) {
     egui::Grid::new("tool_list_grid").striped(true).min_col_width(65.0).show(ui, |ui| {
-        ui.strong("名称"); ui.strong("分类"); ui.strong("类型"); ui.strong("大小"); ui.strong("路径"); ui.strong("操作"); ui.end_row();
+        ui.label("选择"); ui.strong("名称"); ui.strong("分类"); ui.strong("类型"); ui.strong("大小"); ui.strong("路径"); ui.strong("操作"); ui.end_row();
         for i in 0..app.current_tools.len() {
             let tool = app.current_tools[i].clone();
             let mut selected = app.selected_tool_paths.contains(&tool.path);
@@ -420,7 +522,7 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: The
                 else { app.selected_tool_paths.remove(&tool.path); }
             }
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(crate::icons::get_tool_icon(&tool.path, &tool.name, &tool.type_category, &tool.ext)).size(20.0));
+                icon_tile(ui, if tool.type_category == "压缩包" { "archive" } else if tool.type_category == "快捷方式" { "link" } else { "grid" }, palette, 24.0);
                 ui.vertical(|ui| {
                     ui.label(egui::RichText::new(&tool.name).strong());
                     if !tool.note.is_empty() { ui.label(egui::RichText::new(&tool.note).color(palette.text_secondary).small()); }
@@ -431,7 +533,7 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: The
             ui.label(&tool.size);
             ui.add(egui::Label::new(egui::RichText::new(&tool.path).small()).truncate());
             ui.horizontal(|ui| {
-                if ui.small_button("▶").clicked() { app.run_tool(&tool); }
+                if ui.small_button("运行").clicked() { app.run_tool(&tool); }
                 if ui.small_button("复制").clicked() { app.copy_path(&tool, ctx); }
                 if ui.small_button("编辑").clicked() {
                     app.edit_name_tool = Some(i);
