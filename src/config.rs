@@ -186,19 +186,36 @@ impl Config {
     /// 删除主分类
     pub fn delete_main_category(&mut self, idx: i64) {
         let count = self.get_int("Categories", "count", 0);
-        if idx >= count {
+        if idx < 1 || idx > count {
             return;
         }
-        for i in idx..count - 1 {
+        // Move subsequent category entries left, including the final entry.
+        for i in idx..count {
             let val = self.get_str("Categories", &(i + 1).to_string(), "");
-            if !val.is_empty() {
-                self.set("Categories", &i.to_string(), &val);
-            }
+            self.set("Categories", &i.to_string(), &val);
         }
         if let Some(section) = self.ini.section_mut(Some("Categories")) {
-            section.remove(&(count - 1).to_string());
+            section.remove(&count.to_string());
         }
         self.set("Categories", "count", &(count - 1).to_string());
+
+        // Keep subcategories attached to their original parent after reindexing.
+        let entries: Vec<(String, String, i64, i64)> = self.ini.section(Some("Subcategories"))
+            .map(|section| section.iter().filter_map(|(key, value)| {
+                let (parent, child) = key.split_once('_')?;
+                Some((key.to_string(), value.to_string(), parent.parse().ok()?, child.parse().ok()?))
+            }).collect()).unwrap_or_default();
+        if let Some(section) = self.ini.section_mut(Some("Subcategories")) {
+            for (key, _, parent, _) in &entries {
+                if *parent >= idx { section.remove(key); }
+            }
+        }
+        for (_, value, parent, child) in entries {
+            if parent > idx {
+                self.set("Subcategories", &format!("{}_{}", parent - 1, child), &value);
+            }
+        }
+        // Only the registration changes; no filesystem deletion.
     }
 
     /// 添加子分类
@@ -229,4 +246,25 @@ impl Config {
 /// 获取应用目录
 pub fn app_dir() -> PathBuf {
     crate::model::app_dir()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removing_categories_preserves_other_subcategories() {
+        let mut config = Config { ini: Config::create_default_ini(), path: PathBuf::new() };
+        config.add_main_category("A");
+        config.add_main_category("B");
+        config.add_main_category("C");
+        config.add_subcategory(2, "B-child");
+        config.add_subcategory(3, "C-child");
+        config.delete_main_category(2);
+        assert_eq!(config.get_categories(), vec!["A".to_string(), "C".to_string()]);
+        assert_eq!(config.get_subcategories(2), vec!["C-child".to_string()]);
+        config.delete_main_category(2);
+        config.delete_main_category(1);
+        assert!(config.get_categories().is_empty());
+    }
 }
