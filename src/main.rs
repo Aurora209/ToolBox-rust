@@ -196,10 +196,19 @@ impl App {
 
     /// 删除工具
     pub fn delete_tool(&mut self, tool: &Tool) -> Result<(), String> {
-        runner::delete_tool(self, tool)?;
+        let result = runner::delete_tool(self, tool);
+        // 即使配置保存失败或文件已不存在，也刷新界面，避免保留过期行。
         self.refresh_tools();
-        self.status_msg = format!("已删除: {}", tool.name);
-        Ok(())
+        match result {
+            Ok(()) => {
+                self.status_msg = format!("已删除: {}", tool.name);
+                Ok(())
+            }
+            Err(error) => {
+                self.status_msg = error.clone();
+                Err(error)
+            }
+        }
     }
 
     /// 复制路径
