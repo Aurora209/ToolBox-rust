@@ -1,0 +1,232 @@
+use std::path::{Path, PathBuf};
+use ini::Ini;
+
+/// 配置文件管理器
+pub struct Config {
+    pub ini: Ini,
+    pub path: PathBuf,
+}
+
+impl Config {
+    /// 加载或创建配置文件
+    pub fn load(app_dir: &Path) -> Self {
+        let path = app_dir.join("ToolBox.ini");
+        let ini = if path.exists() {
+            Ini::load_from_file(&path).unwrap_or_else(|_| Self::create_default_ini())
+        } else {
+            Self::create_default_ini()
+        };
+        let mut config = Self { ini, path };
+        config.ensure_sections();
+        config
+    }
+
+    fn create_default_ini() -> Ini {
+        let mut ini = Ini::new();
+        ini.with_section(Some("General"))
+            .set("window_width", "1200")
+            .set("window_height", "800")
+            .set("auto_record", "1")
+            .set("scan_interval", "30")
+            .set("enable_subcategories", "1")
+            .set("display_mode", "grid")
+            .set("show_welcome_on_startup", "1");
+        ini.with_section(Some("Categories")).set("count", "0");
+        ini.with_section(Some("Subcategories")).set("count", "0");
+        ini.with_section(Some("ToolInfo")).set("count", "0");
+        ini.with_section(Some("ToolAddedRecord")).set("count", "0");
+        ini
+    }
+
+    pub fn ensure_sections(&mut self) {
+        for section in &["General", "Categories", "Subcategories", "ToolInfo", "ToolAddedRecord"] {
+            let s: &str = section;
+            if self.ini.section(Some(s)).is_none() {
+                let _ = self.ini.with_section(Some(s.to_string())).set("count", "0");
+            }
+        }
+    }
+
+    /// 保存配置到文件
+    pub fn save(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        self.ensure_sections();
+        self.ini.write_to_file(&self.path)?;
+        Ok(())
+    }
+
+    /// 获取配置值
+    pub fn get_str(&self, section: &str, key: &str, default: &str) -> String {
+        self.ini
+            .section(Some(section))
+            .and_then(|s| s.get(key))
+            .unwrap_or(default)
+            .to_string()
+    }
+
+    /// 获取 bool 值
+    pub fn get_bool(&self, section: &str, key: &str, default: bool) -> bool {
+        self.ini
+            .section(Some(section))
+            .and_then(|s| s.get(key))
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(default)
+    }
+
+    /// 获取 int 值
+    pub fn get_int(&self, section: &str, key: &str, default: i64) -> i64 {
+        self.ini
+            .section(Some(section))
+            .and_then(|s| s.get(key))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default)
+    }
+
+    /// 设置配置值
+    pub fn set(&mut self, section: &str, key: &str, value: &str) {
+        let _ = self.ini.with_section(Some(section.to_string())).set(key, value);
+    }
+
+    /// 获取所有主分类
+    pub fn get_categories(&self) -> Vec<String> {
+        let count = self.get_int("Categories", "count", 0);
+        let mut cats = Vec::new();
+        for i in 1..=count {
+            let name = self.get_str("Categories", &i.to_string(), "");
+            if !name.is_empty() {
+                cats.push(name);
+            }
+        }
+        cats
+    }
+
+    /// 获取子分类
+    pub fn get_subcategories(&self, cat_idx: i64) -> Vec<String> {
+        let mut subs = Vec::new();
+        if let Some(section) = self.ini.section(Some("Subcategories")) {
+            for (key, _val) in section.iter() {
+                if key == "count" {
+                    continue;
+                }
+                if let Some(rest) = key.strip_prefix(&format!("{}_", cat_idx)) {
+                    if let Ok(idx) = rest.parse::<i64>() {
+                        if idx == subs.len() as i64 + 1 {
+                            let name = self.get_str("Subcategories", key, "");
+                            if !name.is_empty() {
+                                subs.push(name);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        subs
+    }
+
+    /// 设置工具名称
+    pub fn set_tool_name(&mut self, tool_path: &str, name: &str) {
+        self.set("ToolInfo", &format!("{}_name", tool_path), name);
+    }
+
+    /// 获取工具名称
+    pub fn get_tool_name(&self, tool_path: &str) -> Option<String> {
+        self.ini
+            .section(Some("ToolInfo"))
+            .and_then(|s| s.get(&format!("{}_name", tool_path)))
+            .map(|s| s.to_string())
+    }
+
+    /// 设置工具备注
+    pub fn set_tool_note(&mut self, tool_path: &str, note: &str) {
+        self.set("ToolInfo", &format!("{}_note", tool_path), note);
+    }
+
+    /// 获取工具备注
+    pub fn get_tool_note(&self, tool_path: &str) -> Option<String> {
+        self.ini
+            .section(Some("ToolInfo"))
+            .and_then(|s| s.get(&format!("{}_note", tool_path)))
+            .map(|s| s.to_string())
+    }
+
+    /// 记录工具添加信息
+    pub fn record_tool_added(&mut self, key: &str, value: &str) {
+        self.set("ToolAddedRecord", key, value);
+    }
+
+    /// 获取工具添加记录
+    pub fn get_tool_added_record(&self, key: &str) -> Option<String> {
+        self.ini
+            .section(Some("ToolAddedRecord"))
+            .and_then(|s| s.get(key))
+            .map(|s| s.to_string())
+    }
+
+    /// 删除工具记录
+    pub fn remove_tool_record(&mut self, key: &str) {
+        if let Some(section) = self.ini.section_mut(Some("ToolAddedRecord")) {
+            section.remove(key);
+        }
+    }
+
+    /// 删除 ToolInfo 记录
+    pub fn remove_tool_info(&mut self, tool_path: &str) {
+        if let Some(section) = self.ini.section_mut(Some("ToolInfo")) {
+            section.remove(&format!("{}_name", tool_path));
+            section.remove(&format!("{}_note", tool_path));
+        }
+    }
+
+    /// 添加主分类
+    pub fn add_main_category(&mut self, name: &str) {
+        let count = self.get_int("Categories", "count", 0) + 1;
+        self.set("Categories", &count.to_string(), name);
+        self.set("Categories", "count", &count.to_string());
+    }
+
+    /// 删除主分类
+    pub fn delete_main_category(&mut self, idx: i64) {
+        let count = self.get_int("Categories", "count", 0);
+        if idx >= count {
+            return;
+        }
+        for i in idx..count - 1 {
+            let val = self.get_str("Categories", &(i + 1).to_string(), "");
+            if !val.is_empty() {
+                self.set("Categories", &i.to_string(), &val);
+            }
+        }
+        if let Some(section) = self.ini.section_mut(Some("Categories")) {
+            section.remove(&(count - 1).to_string());
+        }
+        self.set("Categories", "count", &(count - 1).to_string());
+    }
+
+    /// 添加子分类
+    pub fn add_subcategory(&mut self, cat_idx: i64, name: &str) {
+        let sub_count = self.get_subcategories(cat_idx).len() as i64 + 1;
+        let key = format!("{}_{}", cat_idx, sub_count);
+        self.set("Subcategories", &key, name);
+    }
+
+    /// 删除子分类
+    pub fn delete_subcategory(&mut self, cat_idx: i64, sub_idx: i64) {
+        let key = format!("{}_{}", cat_idx, sub_idx);
+        if let Some(section) = self.ini.section_mut(Some("Subcategories")) {
+            section.remove(&key);
+        }
+        let subs = self.get_subcategories(cat_idx);
+        for i in sub_idx..subs.len() as i64 {
+            let old_key = format!("{}_{}", cat_idx, i + 1);
+            let new_key = format!("{}_{}", cat_idx, i);
+            let val = self.get_str("Subcategories", &old_key, "");
+            if !val.is_empty() {
+                self.set("Subcategories", &new_key, &val);
+            }
+        }
+    }
+}
+
+/// 获取应用目录
+pub fn app_dir() -> PathBuf {
+    crate::model::app_dir()
+}
