@@ -88,6 +88,9 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                         });
                     }
                 }
+                if nav_action(ui, "添加分类", "folder", false, palette).clicked() {
+                    app.show_category_settings = true;
+                }
             }
 
             ui.add_space(14.0);
@@ -193,7 +196,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                             } else if no_categories {
                                 ("建立你的工具库", "先创建一个分类，再添加常用软件或拖入文件。", "创建分类")
                             } else if app.showing_all {
-                                ("这里还没有工具", "请先在左侧选择一个分类，再导入文件。", "查看分类设置")
+                                ("这里还没有工具", "选择目标分类，再添加你的常用软件。", "导入工具")
                             } else {
                                 ("这个分类还没有工具", "点击导入，或将文件拖入当前分类。", "导入工具")
                             };
@@ -205,7 +208,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                                     app.search_query.clear();
                                     app.type_filter = "全部".into();
                                     app.refresh_tools();
-                                } else if no_categories || app.showing_all {
+                                } else if no_categories {
                                     app.show_category_settings = true;
                                 } else {
                                     app.show_import_files = true;
@@ -225,13 +228,13 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
         });
 
     if app.show_welcome { welcome_dialog(ctx, app); }
-    if app.show_category_settings { category_settings_dialog(ctx, app); }
+    if app.show_category_settings { category_settings_dialog(ctx, app, palette); }
     if app.show_tools_record { tools_record_dialog(ctx, app); }
     if app.show_archive_manager { archive_manager_dialog(ctx, app); }
     if app.show_auto_record_settings { auto_record_dialog(ctx, app); }
-    if app.show_import_files { import_files_dialog(ctx, app); }
-    if let Some(idx) = app.edit_name_tool.take() { edit_name_dialog(ctx, app, idx); }
-    if let Some(idx) = app.edit_note_tool.take() { edit_note_dialog(ctx, app, idx); }
+    if app.show_import_files { import_files_dialog(ctx, app, palette); }
+    if let Some(idx) = app.edit_name_tool { edit_name_dialog(ctx, app, idx); }
+    if let Some(idx) = app.edit_note_tool { edit_note_dialog(ctx, app, idx); }
     if !app.pending_delete_tools.is_empty() { delete_confirmation_dialog(ctx, app); }
 }
 
@@ -354,7 +357,9 @@ fn nav_action(ui: &mut egui::Ui, label: &str, icon: &str, selected: bool, p: The
         if selected {
             button = button.fill(p.tint).stroke(egui::Stroke::NONE);
         }
-        ui.add_sized([width, 36.0], button)
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.add(button.min_size(egui::vec2(width, 36.0)).truncate())
+        }).inner
     }).inner;
     if ui.is_rect_visible(response.rect) {
         if selected {
@@ -365,7 +370,7 @@ fn nav_action(ui: &mut egui::Ui, label: &str, icon: &str, selected: bool, p: The
         }
         draw_icon(ui.painter(), egui::pos2(response.rect.left() + 19.0, response.rect.center().y), 15.0, icon, color);
     }
-    response
+    response.on_hover_text(label.trim())
 }
 
 fn nav_button(ui: &mut egui::Ui, label: &str, icon: &str, selected: bool, p: ThemePalette, on_click: impl FnOnce()) {
@@ -599,32 +604,120 @@ fn welcome_dialog(ctx: &egui::Context, app: &mut App) {
     });
 }
 
-fn category_settings_dialog(ctx: &egui::Context, app: &mut App) {
-    egui::Window::new("分类设置").default_size([420.0, 360.0]).show(ctx, |ui| {
-        ui.heading("新建分类");
-        ui.horizontal(|ui| {
-            ui.text_edit_singleline(&mut app.category_input);
-            if ui.button("添加").clicked() && !app.category_input.trim().is_empty() {
-                let name = app.category_input.trim().to_string();
-                app.config.add_main_category(&name);
-                let _ = app.config.save();
-                app.category_input.clear();
-                app.refresh_tools();
+// Category names are single Windows folder components, never paths.
+fn valid_category_name(name: &str) -> bool {
+    if name.is_empty() || name == "." || name == ".." ||
+        name.ends_with('.') || name.ends_with(' ') ||
+        name.chars().any(|c| c.is_control() || "<>:\"/\\|?*".contains(c)) {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") {
+        return false;
+    }
+    for prefix in ["COM", "LPT"] {
+        if let Some(suffix) = stem.strip_prefix(prefix) {
+            if matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³") {
+                return false;
             }
-        });
-        ui.separator();
-        for (i, cat) in app.config.get_categories().iter().enumerate() {
+        }
+    }
+    true
+}
+
+fn category_settings_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
+    let mut open = true;
+    let mut close = false;
+    egui::Window::new("分类设置").open(&mut open)
+        .collapsible(false).default_width(490.0).show(ctx, |ui| {
+        ui.heading("管理工具分类");
+        ui.label(egui::RichText::new("为不同用途的软件建立独立目录。").color(p.text_secondary));
+        ui.add_space(8.0);
+        egui::Frame::group(ui.style()).fill(p.card)
+            .stroke(egui::Stroke::new(1.0,p.border))
+            .rounding(egui::Rounding::same(10.0))
+            .inner_margin(egui::Margin::same(14.0)).show(ui, |ui| {
+            ui.strong("新建主分类");
             ui.horizontal(|ui| {
-                ui.label(format!("{}  {}", i + 1, cat));
-                if ui.button("删除分类").clicked() {
-                    app.config.delete_main_category((i + 1) as i64);
-                    let _ = app.config.save();
-                    app.refresh_tools();
+                let input = ui.add(egui::TextEdit::singleline(&mut app.category_input)
+                    .hint_text("例如：办公工具").desired_width(260.0));
+                let name = app.category_input.trim().to_string();
+                let duplicate = app.config.get_categories().iter().any(|c| c.to_lowercase() == name.to_lowercase());
+                let valid = valid_category_name(&name) && !duplicate;
+                let clicked = ui.add_enabled_ui(valid, |ui| primary_button(ui,"创建分类",p)).inner.clicked();
+                let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if valid && (clicked || enter) {
+                    let target = app.storage_path.join(&name);
+                    match std::fs::create_dir_all(&target) {
+                        Ok(()) => {
+                            app.config.add_main_category(&name);
+                            match app.config.save() {
+                                Ok(()) => {
+                                    app.category_input.clear();
+                                    app.selected_category = Some(name.clone());
+                                    app.showing_all = false;
+                                    app.search_query.clear();
+                                    app.type_filter = "全部".into();
+                                    app.refresh_tools();
+                                    app.status_msg = format!("已创建分类：{}",name);
+                                }
+                                Err(e) => { app.status_msg = format!("分类配置保存失败：{}",e); }
+                            }
+                        }
+                        Err(e) => { app.status_msg = format!("无法创建分类目录：{}",e); }
+                    }
                 }
             });
+            let name = app.category_input.trim();
+            if !name.is_empty() {
+                if !valid_category_name(name) {
+                    ui.colored_label(ui.visuals().warn_fg_color,"请输入合法的 Windows 文件夹名称。");
+                } else if app.config.get_categories().iter().any(|c| c.to_lowercase() == name.to_lowercase()) {
+                    ui.colored_label(ui.visuals().warn_fg_color,"该分类已存在。");
+                }
+            }
+        });
+        ui.add_space(10.0);
+        let categories = app.config.get_categories();
+        ui.strong(format!("已有分类（{}）",categories.len()));
+        if categories.is_empty() {
+            ui.label(egui::RichText::new("还没有分类，请在上方创建。").color(p.text_secondary));
         }
-        if ui.button("关闭").clicked() { app.show_category_settings = false; }
+        egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+            for (i, cat) in categories.iter().enumerate() {
+                ui.push_id(i, |ui| {
+                    ui.horizontal(|ui| {
+                        icon_tile(ui,"folder",p,27.0);
+                        ui.label(cat);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.menu_button("移除", |ui| {
+                                ui.label("仅移除分类登记，保留磁盘中的文件。");
+                                if ui.button("确认移除分类").clicked() {
+                                    app.config.delete_main_category((i+1) as i64);
+                                    match app.config.save() {
+                                        Ok(()) => {
+                                            app.showing_all = true;
+                                            app.selected_category = None;
+                                            app.refresh_tools();
+                                            app.status_msg = format!("已移除分类登记：{}",cat);
+                                        }
+                                        Err(e) => { app.status_msg = format!("保存失败：{}",e); }
+                                    }
+                                    ui.close_menu();
+                                }
+                            });
+                        });
+                    });
+                    ui.separator();
+                });
+            }
+        });
+        ui.label(egui::RichText::new(&app.status_msg).color(p.text_secondary));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui| {
+            if ui.button("关闭").clicked() { close = true; }
+        });
     });
+    app.show_category_settings = open && !close;
 }
 
 fn tools_record_dialog(ctx: &egui::Context, app: &mut App) {
@@ -681,7 +774,8 @@ fn auto_record_dialog(ctx: &egui::Context, app: &mut App) {
 
 fn edit_name_dialog(ctx: &egui::Context, app: &mut App, idx: usize) {
     let Some(tool) = app.current_tools.get(idx).cloned() else { app.edit_name_tool = None; return; };
-    egui::Window::new("修改工具名称").collapsible(false).show(ctx, |ui| {
+    let mut open = true;
+    egui::Window::new("修改工具名称").open(&mut open).collapsible(false).show(ctx, |ui| {
         ui.label("工具名称");
         ui.text_edit_singleline(&mut app.edit_name_value);
         ui.horizontal(|ui| {
@@ -689,11 +783,13 @@ fn edit_name_dialog(ctx: &egui::Context, app: &mut App, idx: usize) {
             if ui.button("取消").clicked() { app.edit_name_tool = None; }
         });
     });
+    if !open { app.edit_name_tool = None; }
 }
 
 fn edit_note_dialog(ctx: &egui::Context, app: &mut App, idx: usize) {
     let Some(tool) = app.current_tools.get(idx).cloned() else { app.edit_note_tool = None; return; };
-    egui::Window::new("编辑备注").collapsible(false).show(ctx, |ui| {
+    let mut open = true;
+    egui::Window::new("编辑备注").open(&mut open).collapsible(false).show(ctx, |ui| {
         ui.label("备注");
         ui.text_edit_singleline(&mut app.edit_note_value);
         ui.horizontal(|ui| {
@@ -701,17 +797,89 @@ fn edit_note_dialog(ctx: &egui::Context, app: &mut App, idx: usize) {
             if ui.button("取消").clicked() { app.edit_note_tool = None; }
         });
     });
+    if !open { app.edit_note_tool = None; }
 }
 
-fn import_files_dialog(ctx: &egui::Context, app: &mut App) {
-    egui::Window::new("导入工具").default_size([500.0, 260.0]).show(ctx, |ui| {
-        ui.label("选择需要加入工具库的文件。导入会按当前选择的分类执行复制或移动。");
-        if app.showing_all { ui.colored_label(egui::Color32::from_rgb(210, 130, 40), "请先在左侧选择一个分类，再导入文件。"); }
-        if ui.button("选择文件").clicked() {
-            if let Some(files) = rfd::FileDialog::new().set_title("选择要导入的工具").pick_files() {
-                app.handle_drop(files.into_iter().map(|p| p.to_string_lossy().to_string()).collect());
+fn import_files_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
+    let mut open = true;
+    let mut close = false;
+    egui::Window::new("导入工具").open(&mut open)
+        .collapsible(false).default_width(510.0).show(ctx, |ui| {
+        ui.heading("添加本地软件");
+        ui.label(egui::RichText::new("先选择目标分类和导入方式，再选择文件。").color(p.text_secondary));
+        ui.add_space(10.0);
+        let mut destinations = Vec::new();
+        for (i,cat) in app.config.get_categories().into_iter().enumerate() {
+            destinations.push(cat.clone());
+            for sub in app.config.get_subcategories((i+1) as i64) {
+                destinations.push(format!("{}/{}",cat,sub));
             }
         }
-        if ui.button("关闭").clicked() { app.show_import_files = false; }
+        if destinations.is_empty() {
+            ui.label("请先创建至少一个分类。");
+            if primary_button(ui,"创建分类",p).clicked() {
+                app.show_category_settings = true;
+                close = true;
+            }
+        } else {
+            let mut destination = if app.showing_all { None } else {
+                app.selected_category.clone().filter(|c| destinations.contains(c))
+            };
+            ui.horizontal(|ui| {
+                ui.label("目标分类");
+                egui::ComboBox::from_id_salt("import_destination")
+                    .width(260.0)
+                    .selected_text(destination.as_deref().unwrap_or("请选择分类"))
+                    .show_ui(ui,|ui| {
+                        for name in &destinations {
+                            ui.selectable_value(&mut destination,Some(name.clone()),name);
+                        }
+                    });
+            });
+            if let Some(ref name) = destination {
+                if app.showing_all || app.selected_category.as_ref() != Some(name) {
+                    app.showing_all = false;
+                    app.selected_category = Some(name.clone());
+                    app.refresh_tools();
+                }
+                ui.label(egui::RichText::new(format!("存储位置：{}",app.current_scan_dir().display())).color(p.text_secondary));
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label("导入方式");
+                ui.selectable_value(&mut app.drag_action,DragAction::Copy,"复制（保留原文件）");
+                ui.selectable_value(&mut app.drag_action,DragAction::Move,"移动");
+            });
+            if app.drag_action == DragAction::Move {
+                ui.colored_label(ui.visuals().warn_fg_color,"移动成功后，原位置的文件将不再保留。");
+            }
+            ui.add_space(8.0);
+            if ui.add_enabled_ui(destination.is_some(),|ui| primary_button(ui,"选择文件",p)).inner.clicked() {
+                if let Some(files) = rfd::FileDialog::new().set_title("选择要导入的工具").pick_files() {
+                    app.handle_drop(files.into_iter().map(|path| path.to_string_lossy().to_string()).collect());
+                }
+            }
+        }
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new(&app.status_msg).color(p.text_secondary));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui| {
+            if ui.button("关闭").clicked() { close = true; }
+        });
     });
+    app.show_import_files = open && !close;
+}
+
+#[cfg(test)]
+mod ui_tests {
+    use super::valid_category_name;
+
+    #[test]
+    fn category_names_are_single_windows_path_components() {
+        for invalid in ["", ".", "..", "../outside", "a/b", "a\\b", "C:drive", "CON", "NUL.txt", "COM1", "LPT9", "folder."] {
+            assert!(!valid_category_name(invalid), "accepted invalid category: {}", invalid);
+        }
+        for valid in ["办公工具", "Development Tools", "COM10", "工具.备份"] {
+            assert!(valid_category_name(valid), "rejected valid category: {}", valid);
+        }
+    }
 }
