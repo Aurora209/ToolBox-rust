@@ -120,6 +120,11 @@ impl Default for App {
         let tools_record = record::ToolsRecord::load(&app_dir);
         let added_record = record::AddedRecord::load(&config, &storage_path);
         let auto_record = config.get_bool("General", "auto_record", true);
+        let status_msg = if tools_record.load_warning().is_some() {
+            "使用记录格式异常：已暂停自动写入，原文件未修改".to_string()
+        } else {
+            "就绪".to_string()
+        };
 
         let mut app = Self {
             config,
@@ -132,7 +137,7 @@ impl Default for App {
             drag_action: DragAction::Copy,
             selected_category: None,
             showing_all: true,
-            status_msg: "就绪".into(),
+            status_msg,
             auto_record,
             current_tools: Vec::new(),
             current_category_name: "所有工具".into(),
