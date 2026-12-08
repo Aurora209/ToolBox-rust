@@ -32,7 +32,10 @@ pub fn run_or_extract(app: &mut crate::App, tool: &Tool) {
                 if app.auto_record {
                     app.tools_record.record_usage(&tool.path, &tool.name, &tool.category);
                     let app_dir = crate::config::app_dir();
-                    app.tools_record.save(&app_dir);
+                    if let Err(error) = app.tools_record.save(&app_dir) {
+                        app.status_msg = format!("脚本已启动，但使用记录未保存：{}", error);
+                        return;
+                    }
                 }
                 app.status_msg = format!("已启动脚本: {}", tool.name);
             }
@@ -49,7 +52,10 @@ pub fn run_or_extract(app: &mut crate::App, tool: &Tool) {
             if app.auto_record {
                 app.tools_record.record_usage(&tool.path, &tool.name, &tool.category);
                 let app_dir = crate::config::app_dir();
-                app.tools_record.save(&app_dir);
+                if let Err(error) = app.tools_record.save(&app_dir) {
+                    app.status_msg = format!("工具已启动，但使用记录未保存：{}", error);
+                    return;
+                }
             }
             app.status_msg = format!("已启动: {}", tool.name);
         }
@@ -96,7 +102,8 @@ pub fn delete_tool(app: &mut crate::App, tool: &Tool) -> Result<(), String> {
         .records
         .retain(|_k, v| v.path != tool.path);
     let app_dir = crate::config::app_dir();
-    app.tools_record.save(&app_dir);
+    app.tools_record.save(&app_dir)
+        .map_err(|e| format!("文件已删除，但使用记录保存失败：{}", e))?;
     app.config.save().map_err(|e| format!("文件已删除，但保存配置失败：{}", e))?;
     Ok(())
 }
