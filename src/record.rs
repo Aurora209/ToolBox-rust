@@ -88,30 +88,43 @@ impl ToolsRecord {
         let json = serde_json::to_string_pretty(self)?;
         std::fs::write(&temp_path, json)?;
 
-        if path.exists() {
+        let had_original = path.exists();
+        if had_original {
             if let Err(error) = std::fs::copy(&path, &backup_path) {
                 let _ = std::fs::remove_file(&temp_path);
-                return Err(format!("备份旧使用记录失败，已保留原文件：{}", error).into());
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    format!("备份旧使用记录失败，已保留原文件：{}", error),
+                ).into());
             }
             if let Err(error) = std::fs::remove_file(&path) {
                 let _ = std::fs::remove_file(&temp_path);
-                return Err(format!("无法替换使用记录，原文件仍保留：{}", error).into());
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    format!("无法替换使用记录，原文件仍保留：{}", error),
+                ).into());
             }
         }
 
         if let Err(error) = std::fs::rename(&temp_path, &path) {
-            // Windows 上替换失败时，尽力从刚创建的备份恢复原文件。
-            let restore_result = if backup_path.exists() && !path.exists() {
+            // Windows 上替换失败时，仅从本次保存创建的备份恢复，避免误用陈旧备份。
+            let restore_result = if had_original && backup_path.exists() && !path.exists() {
                 std::fs::copy(&backup_path, &path).map(|_| ())
             } else {
                 Ok(())
             };
             let _ = std::fs::remove_file(&temp_path);
             return match restore_result {
-                Ok(()) => Err(format!("写入使用记录失败：{}；原记录已保留或恢复", error).into()),
-                Err(restore_error) => Err(format!(
-                    "写入使用记录失败：{}；自动恢复也失败：{}。请勿删除 tools_record.json.bak",
-                    error, restore_error
+                Ok(()) => Err(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    format!("写入使用记录失败：{}；原记录已保留或恢复", error),
+                ).into()),
+                Err(restore_error) => Err(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    format!(
+                        "写入使用记录失败：{}；自动恢复也失败：{}。请勿删除 tools_record.json.bak",
+                        error, restore_error
+                    ),
                 ).into()),
             };
         }
@@ -222,6 +235,32 @@ mod tools_record_tests {
         let loaded = ToolsRecord::load(&dir);
         assert!(loaded.load_warning().is_none());
         assert_eq!(loaded.records.get("办公工具/编辑器").unwrap().usage_count, 7);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn migrates_flat_map_to_wrapped_format_and_keeps_legacy_backup() {
+        let dir = test_dir("migration");
+        let legacy_records = sample_records();
+        let legacy_json = serde_json::to_string_pretty(&legacy_records).unwrap();
+        std::fs::write(dir.join("tools_record.json"), &legacy_json).unwrap();
+
+        let mut loaded = ToolsRecord::load(&dir);
+        assert!(loaded.load_warning().is_none());
+        loaded.record_usage(r"D:\Tools\new.exe", "新工具", "办公工具");
+        loaded.save(&dir).unwrap();
+
+        let current: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join("tools_record.json")).unwrap()
+        ).unwrap();
+        assert!(current.get("records").and_then(|v| v.as_object()).is_some());
+        assert!(current["records"].get("办公工具/编辑器").is_some());
+        assert!(current["records"].get("办公工具/新工具").is_some());
+
+        let backup = std::fs::read_to_string(dir.join("tools_record.json.bak")).unwrap();
+        let old: HashMap<String, UsageRecord> = serde_json::from_str(&backup).unwrap();
+        assert_eq!(old.get("办公工具/编辑器").unwrap().usage_count, 7);
+        assert!(!old.contains_key("办公工具/新工具"));
         let _ = std::fs::remove_dir_all(dir);
     }
 
