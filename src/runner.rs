@@ -59,13 +59,15 @@ pub fn run_or_extract(app: &mut crate::App, tool: &Tool) {
 }
 
 /// 删除工具（文件 + 记录）
-pub fn delete_tool(app: &mut crate::App, tool: &Tool) {
+pub fn delete_tool(app: &mut crate::App, tool: &Tool) -> Result<(), String> {
     let path = Path::new(&tool.path);
 
-    // 删除文件
-    if path.is_file() {
-        let _ = std::fs::remove_file(path);
+    // 只有实际文件删除成功后，才清理工具库记录。
+    if !path.is_file() {
+        return Err(format!("文件不存在或不是普通文件：{}", tool.path));
     }
+    std::fs::remove_file(path)
+        .map_err(|e| format!("删除文件失败：{} ({})", tool.path, e))?;
 
     // 删除自定义图标
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
@@ -94,5 +96,6 @@ pub fn delete_tool(app: &mut crate::App, tool: &Tool) {
         .retain(|_k, v| v.path != tool.path);
     let app_dir = crate::config::app_dir();
     app.tools_record.save(&app_dir);
-    let _ = app.config.save();
+    app.config.save().map_err(|e| format!("文件已删除，但保存配置失败：{}", e))?;
+    Ok(())
 }
