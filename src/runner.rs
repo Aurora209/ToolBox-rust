@@ -67,6 +67,12 @@ pub fn run_or_extract(app: &mut crate::App, tool: &Tool) {
 
 /// 删除工具（文件 + 记录）
 pub fn delete_tool(app: &mut crate::App, tool: &Tool) -> Result<(), String> {
+    if let Some(warning) = app.tools_record.load_warning() {
+        return Err(format!(
+            "使用记录文件无法识别，为保护历史记录，已取消删除操作：{}",
+            warning
+        ));
+    }
     let path = Path::new(&tool.path);
 
     // 只有实际文件删除成功后，才清理工具库记录。
