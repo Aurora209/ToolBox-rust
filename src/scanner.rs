@@ -231,7 +231,12 @@ pub fn move_file_to_category(
         let ext = source_path.extension().and_then(|e| e.to_str()).unwrap_or("");
         let mut counter = 1;
         loop {
-            target_path = target_dir.join(format!("{}_{}{}", stem, counter, ext));
+            let name = if ext.is_empty() {
+                format!("{}_{}", stem, counter)
+            } else {
+                format!("{}_{}.{}", stem, counter, ext)
+            };
+            target_path = target_dir.join(name);
             if !target_path.exists() {
                 break;
             }
