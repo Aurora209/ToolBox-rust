@@ -26,29 +26,31 @@ pub fn run_or_extract(app: &mut crate::App, tool: &Tool) {
 
     if ext == ".py" || ext == ".pyw" {
         // 脚本：用 python 运行
-        let _ = std::process::Command::new("python").arg(&tool.path).spawn();
-        app.tools_record.record_usage(
-            &tool.path,
-            &tool.name,
-            &tool.category,
-        );
-        let app_dir = crate::config::app_dir();
-        app.tools_record.save(&app_dir);
-        app.status_msg = format!("运行脚本: {}", tool.name);
+        match std::process::Command::new("python").arg(&tool.path).spawn() {
+            Ok(_) => {
+                if app.auto_record {
+                    app.tools_record.record_usage(&tool.path, &tool.name, &tool.category);
+                    let app_dir = crate::config::app_dir();
+                    app.tools_record.save(&app_dir);
+                }
+                app.status_msg = format!("已启动脚本: {}", tool.name);
+            }
+            Err(e) => {
+                app.status_msg = format!("脚本启动失败：{}。请检查 Python 是否已安装并加入 PATH", e);
+            }
+        }
         return;
     }
 
     // 可执行文件：直接打开
     match open::that(&tool.path) {
         Ok(_) => {
-            app.tools_record.record_usage(
-                &tool.path,
-                &tool.name,
-                &tool.category,
-            );
-            let app_dir = crate::config::app_dir();
-            app.tools_record.save(&app_dir);
-            app.status_msg = format!("运行: {}", tool.name);
+            if app.auto_record {
+                app.tools_record.record_usage(&tool.path, &tool.name, &tool.category);
+                let app_dir = crate::config::app_dir();
+                app.tools_record.save(&app_dir);
+            }
+            app.status_msg = format!("已启动: {}", tool.name);
         }
         Err(e) => {
             app.status_msg = format!("运行失败: {}", e);
