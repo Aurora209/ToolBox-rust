@@ -96,10 +96,19 @@ pub const ARCHIVE_EXTS: &[&str] = &[
     ".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz",
 ];
 
-/// 获取应用目录（开发态：项目根；打包后：exe 所在目录）
+/// 获取应用数据目录。
+/// 调试构建使用项目根目录；正式构建使用可执行文件所在目录，便于整体搬移。
 pub fn app_dir() -> PathBuf {
-    // 开发态：Cargo.toml 所在目录
-    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")
-        .unwrap_or_else(|_| ".".into());
-    PathBuf::from(manifest_dir)
+    #[cfg(debug_assertions)]
+    {
+        if let Ok(manifest_dir) = std::env::var("CARGO_MANIFEST_DIR") {
+            return PathBuf::from(manifest_dir);
+        }
+    }
+
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe_path| exe_path.parent().map(PathBuf::from))
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
 }
