@@ -350,11 +350,20 @@ fn delete_confirmation_dialog(ctx: &egui::Context, app: &mut App) {
                 }
                 if ui.button("确认删除文件").clicked() {
                     let pending = std::mem::take(&mut app.pending_delete_tools);
+                    let mut deleted = 0usize;
+                    let mut errors = Vec::new();
                     for tool in &pending {
-                        app.delete_tool(tool);
+                        match app.delete_tool(tool) {
+                            Ok(()) => deleted += 1,
+                            Err(error) => errors.push(error),
+                        }
                     }
                     app.selected_tool_paths.clear();
-                    app.status_msg = format!("已提交删除 {} 个工具文件", pending.len());
+                    app.status_msg = if errors.is_empty() {
+                        format!("成功删除 {} 个工具文件", deleted)
+                    } else {
+                        format!("删除完成：成功 {} 个，失败 {} 个。{}", deleted, errors.len(), errors[0])
+                    };
                 }
             });
         });
