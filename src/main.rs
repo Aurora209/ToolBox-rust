@@ -169,6 +169,10 @@ impl App {
 
     /// 刷新工具列表
     pub fn refresh_tools(&mut self) {
+        // Indices belong to the previous visible list; never edit a different item after a refresh.
+        self.edit_name_tool = None;
+        self.edit_note_tool = None;
+        self.context_menu_tool = None;
         let dir = self.current_scan_dir();
         self.current_category_name = if self.showing_all {
             "所有工具".into()
@@ -233,24 +237,47 @@ impl App {
 
     /// 拖放处理
     pub fn handle_drop(&mut self, files: Vec<String>) {
-        if self.showing_all {
-            self.status_msg = "请先选择一个分类，再拖放文件".into();
+        if self.showing_all || self.selected_category.is_none() {
+            self.status_msg = "请先选择一个分类，再导入文件".into();
             return;
         }
         let target_dir = self.current_scan_dir();
-        let _ = std::fs::create_dir_all(&target_dir);
+        if let Err(e) = std::fs::create_dir_all(&target_dir) {
+            self.status_msg = format!("无法创建目标目录：{}", e);
+            return;
+        }
+        let mut success = 0;
+        let mut failures = Vec::new();
         for file in &files {
-            if let Ok(target) = scanner::move_file_to_category(
+            let path = std::path::Path::new(file);
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if !path.is_file() || !model::is_supported_ext(&format!(".{}", ext)) {
+                failures.push(format!("不支持的文件：{}", file));
+                continue;
+            }
+            if let (Ok(source), Ok(target)) = (path.canonicalize(), target_dir.canonicalize()) {
+                if source.parent() == Some(target.as_path()) {
+                    failures.push(format!("文件已在目标分类中：{}", file));
+                    continue;
+                }
+            }
+            match scanner::move_file_to_category(
                 file,
                 &target_dir,
                 &self.drag_action,
                 &self.config,
                 &mut self.added_record,
             ) {
-                self.status_msg = format!("已添加: {}", target.file_name().unwrap_or_default().to_string_lossy());
+                Ok(_) => success += 1,
+                Err(e) => failures.push(format!("{}：{}", file, e)),
             }
         }
         self.refresh_tools();
+        self.status_msg = if failures.is_empty() {
+            format!("导入成功：{} 个文件", success)
+        } else {
+            format!("导入成功 {} 个，未导入 {} 个。{}", success, failures.len(), failures[0])
+        };
     }
 
     /// 保存配置
@@ -261,6 +288,20 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let dropped: Vec<String> = ctx.input(|i| {
+            i.raw.dropped_files.iter()
+                .filter_map(|file| file.path.as_ref())
+                .map(|path| path.to_string_lossy().to_string())
+                .collect()
+        });
+        if !dropped.is_empty() {
+            // A physical move should be confirmed through the explicit import dialog.
+            if self.drag_action == DragAction::Move {
+                self.status_msg = "移动导入请使用导入文件按钮，避免误移动拖入的文件。".into();
+            } else {
+                self.handle_drop(dropped);
+            }
+        }
         ui::main_panel(self, ctx);
     }
 }
