@@ -5,9 +5,10 @@ use eframe::egui;
 pub fn main_panel(app: &mut App, ctx: &egui::Context) {
     let mut dark = app.config.get_bool("General", "dark_theme", false);
     apply_theme(ctx, dark);
+    let palette = theme_palette(dark);
 
     egui::TopBottomPanel::top("app_header")
-        .frame(egui::Frame::default().inner_margin(egui::Margin::symmetric(18.0, 12.0)))
+        .frame(egui::Frame::default().fill(palette.header).inner_margin(egui::Margin::symmetric(18.0, 12.0)))
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("▣").size(25.0).color(egui::Color32::from_rgb(35, 128, 245)));
@@ -32,7 +33,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
         });
 
     egui::TopBottomPanel::bottom("status_bar")
-        .frame(egui::Frame::default().inner_margin(egui::Margin::symmetric(16.0, 8.0)))
+        .frame(egui::Frame::default().fill(palette.status).inner_margin(egui::Margin::symmetric(16.0, 8.0)))
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(format!("共 {} 个工具", app.current_tools.len())).strong());
@@ -50,7 +51,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
         .resizable(true)
         .default_width(205.0)
         .min_width(175.0)
-        .frame(egui::Frame::default().inner_margin(egui::Margin::same(14.0)))
+        .frame(egui::Frame::default().fill(palette.sidebar).inner_margin(egui::Margin::same(14.0)))
         .show(ctx, |ui| {
             ui.add_space(4.0);
             ui.label(egui::RichText::new("工具库").size(11.0).weak().strong());
@@ -98,7 +99,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
         });
 
     egui::CentralPanel::default()
-        .frame(egui::Frame::default().inner_margin(egui::Margin::same(18.0)))
+        .frame(egui::Frame::default().fill(palette.content).inner_margin(egui::Margin::same(18.0)))
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
@@ -195,14 +196,60 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
     if !app.pending_delete_tools.is_empty() { delete_confirmation_dialog(ctx, app); }
 }
 
+#[derive(Clone, Copy)]
+struct ThemePalette {
+    header: egui::Color32,
+    status: egui::Color32,
+    sidebar: egui::Color32,
+    content: egui::Color32,
+}
+
+fn theme_palette(dark: bool) -> ThemePalette {
+    if dark {
+        ThemePalette {
+            header: egui::Color32::from_rgb(18, 25, 39),
+            status: egui::Color32::from_rgb(18, 25, 39),
+            sidebar: egui::Color32::from_rgb(20, 28, 43),
+            content: egui::Color32::from_rgb(13, 20, 34),
+        }
+    } else {
+        ThemePalette {
+            header: egui::Color32::from_rgb(255, 255, 255),
+            status: egui::Color32::from_rgb(255, 255, 255),
+            sidebar: egui::Color32::from_rgb(248, 250, 253),
+            content: egui::Color32::from_rgb(243, 247, 252),
+        }
+    }
+}
+
 fn apply_theme(ctx: &egui::Context, dark: bool) {
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = egui::vec2(10.0, 8.0);
     style.spacing.button_padding = egui::vec2(12.0, 7.0);
     style.visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
-    style.visuals.window_fill = if dark { egui::Color32::from_rgb(24, 31, 46) } else { egui::Color32::from_rgb(248, 250, 253) };
-    style.visuals.panel_fill = if dark { egui::Color32::from_rgb(19, 27, 42) } else { egui::Color32::from_rgb(242, 246, 252) };
-    style.visuals.extreme_bg_color = if dark { egui::Color32::from_rgb(13, 20, 34) } else { egui::Color32::WHITE };
+
+    if dark {
+        style.visuals.window_fill = egui::Color32::from_rgb(24, 31, 46);
+        style.visuals.panel_fill = egui::Color32::from_rgb(19, 27, 42);
+        style.visuals.extreme_bg_color = egui::Color32::from_rgb(13, 20, 34);
+        style.visuals.faint_bg_color = egui::Color32::from_rgb(27, 37, 55);
+        style.visuals.code_bg_color = egui::Color32::from_rgb(27, 37, 55);
+        style.visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(39, 49, 67);
+        style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(51, 66, 91);
+        style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(34, 111, 181);
+    } else {
+        style.visuals.window_fill = egui::Color32::from_rgb(255, 255, 255);
+        style.visuals.panel_fill = egui::Color32::from_rgb(243, 247, 252);
+        style.visuals.extreme_bg_color = egui::Color32::from_rgb(255, 255, 255);
+        style.visuals.faint_bg_color = egui::Color32::from_rgb(235, 241, 248);
+        style.visuals.code_bg_color = egui::Color32::from_rgb(235, 241, 248);
+        style.visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(232, 238, 246);
+        style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(218, 233, 249);
+        style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(193, 224, 250);
+    }
+
+    style.visuals.selection.bg_fill = egui::Color32::from_rgb(45, 135, 220);
+    style.visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
     style.visuals.widgets.inactive.rounding = egui::Rounding::same(8.0);
     style.visuals.widgets.hovered.rounding = egui::Rounding::same(8.0);
     style.visuals.widgets.active.rounding = egui::Rounding::same(8.0);
