@@ -1,0 +1,247 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+// 编译为 Windows GUI 程序（无控制台窗口）
+
+mod config;
+mod model;
+mod scanner;
+mod record;
+mod archive;
+mod runner;
+mod icons;
+mod ui;
+
+use model::{Tool, DisplayMode, DragAction};
+use std::path::PathBuf;
+
+fn main() -> Result<(), eframe::Error> {
+    // 加载中文字体（优先系统字体）
+    let font_paths: Vec<&str> = vec![
+        // Windows 系统字体
+        "C:\\Windows\\Fonts\\msyh.ttc",
+        "C:\\Windows\\Fonts\\msyh.ttf",
+        "C:\\Windows\\Fonts\\simhei.ttf",
+        "C:\\Windows\\Fonts\\simsun.ttc",
+        // Linux 系统字体
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    ];
+
+    let mut cjk_font: Option<Vec<u8>> = None;
+    for path in &font_paths {
+        if let Ok(data) = std::fs::read(path) {
+            if !data.is_empty() {
+                cjk_font = Some(data);
+                break;
+            }
+        }
+    }
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1200.0, 800.0])
+            .with_min_inner_size([1000.0, 600.0]),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "便携软件管理箱",
+        options,
+        Box::new(move |cc| {
+            // 注册中文字体
+            if let Some(font_bytes) = cjk_font {
+                let mut fonts = egui::FontDefinitions::default();
+                fonts.font_data.insert(
+                    "CJK".to_string(),
+                    egui::FontData::from_owned(font_bytes),
+                );
+                for family in [
+                    egui::FontFamily::Proportional,
+                    egui::FontFamily::Monospace,
+                ] {
+                    if let Some(list) = fonts.families.get_mut(&family) {
+                        list.push("CJK".to_string());
+                    }
+                }
+                cc.egui_ctx.set_fonts(fonts);
+            }
+            Ok(Box::new(App::default()))
+        }),
+    )
+}
+
+pub struct App {
+    pub config: config::Config,
+    pub storage_path: PathBuf,
+    pub tools_record: record::ToolsRecord,
+    pub added_record: record::AddedRecord,
+
+    // UI 状态
+    pub display_mode: DisplayMode,
+    pub search_query: String,
+    pub type_filter: String,
+    pub drag_action: DragAction,
+    pub selected_category: Option<String>,
+    pub showing_all: bool,
+    pub status_msg: String,
+    pub auto_record: bool,
+
+    // 当前显示的工具列表
+    pub current_tools: Vec<Tool>,
+    pub current_category_name: String,
+
+    // 对话框
+    pub show_category_settings: bool,
+    pub show_tools_record: bool,
+    pub show_archive_manager: bool,
+    pub show_auto_record_settings: bool,
+    pub show_import_files: bool,
+    pub show_welcome: bool,
+
+    // 右键菜单目标
+    pub context_menu_tool: Option<usize>,
+
+    // 编辑对话框
+    pub edit_name_tool: Option<usize>,
+    pub edit_name_value: String,
+    pub edit_note_tool: Option<usize>,
+    pub edit_note_value: String,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        let app_dir = config::app_dir();
+        let config = config::Config::load(&app_dir);
+        let storage_path = app_dir.join("Storage");
+        let _ = std::fs::create_dir_all(&storage_path);
+
+        let tools_record = record::ToolsRecord::load(&app_dir);
+        let added_record = record::AddedRecord::load(&config, &storage_path);
+        let auto_record = config.get_bool("General", "auto_record", true);
+
+        let mut app = Self {
+            config,
+            storage_path,
+            tools_record,
+            added_record,
+            display_mode: DisplayMode::Grid,
+            search_query: String::new(),
+            type_filter: "全部".into(),
+            drag_action: DragAction::Copy,
+            selected_category: None,
+            showing_all: true,
+            status_msg: "就绪".into(),
+            auto_record,
+            current_tools: Vec::new(),
+            current_category_name: "所有工具".into(),
+            show_category_settings: false,
+            show_tools_record: false,
+            show_archive_manager: false,
+            show_auto_record_settings: false,
+            show_import_files: false,
+            show_welcome: true,
+            context_menu_tool: None,
+            edit_name_tool: None,
+            edit_name_value: String::new(),
+            edit_note_tool: None,
+            edit_note_value: String::new(),
+        };
+
+        app.refresh_tools();
+        app
+    }
+}
+
+impl App {
+    /// 获取当前扫描目录
+    pub fn current_scan_dir(&self) -> PathBuf {
+        if self.showing_all || self.selected_category.is_none() {
+            self.storage_path.clone()
+        } else {
+            self.storage_path.join(self.selected_category.as_deref().unwrap_or(""))
+        }
+    }
+
+    /// 刷新工具列表
+    pub fn refresh_tools(&mut self) {
+        let dir = self.current_scan_dir();
+        self.current_category_name = if self.showing_all {
+            "所有工具".into()
+        } else {
+            self.selected_category.clone().unwrap_or_default()
+        };
+        self.current_tools = scanner::scan_and_filter(
+            &dir,
+            &self.current_category_name,
+            &self.config,
+            &self.added_record,
+            &self.search_query,
+            &self.type_filter,
+        );
+    }
+
+    /// 运行工具
+    pub fn run_tool(&mut self, tool: &Tool) {
+        runner::run_or_extract(self, tool);
+        self.status_msg = format!("运行: {}", tool.name);
+    }
+
+    /// 删除工具
+    pub fn delete_tool(&mut self, tool: &Tool) {
+        runner::delete_tool(self, tool);
+        self.refresh_tools();
+        self.status_msg = format!("已删除: {}", tool.name);
+    }
+
+    /// 复制路径
+    pub fn copy_path(&mut self, tool: &Tool, ctx: &egui::Context) {
+        ctx.copy_text(tool.path.clone());
+        self.status_msg = "路径已复制到剪贴板".into();
+    }
+
+    /// 修改标题
+    pub fn rename_tool(&mut self, tool: &Tool, new_name: &str) {
+        record::rename_tool(self, &tool.path, new_name);
+        self.refresh_tools();
+        self.status_msg = "工具名称已更新".into();
+    }
+
+    /// 编辑备注
+    pub fn edit_note(&mut self, tool: &Tool, new_note: &str) {
+        record::edit_note(self, &tool.path, new_note);
+        self.refresh_tools();
+        self.status_msg = "备注已更新".into();
+    }
+
+    /// 拖放处理
+    pub fn handle_drop(&mut self, files: Vec<String>) {
+        if self.showing_all {
+            self.status_msg = "请先选择一个分类，再拖放文件".into();
+            return;
+        }
+        let target_dir = self.current_scan_dir();
+        let _ = std::fs::create_dir_all(&target_dir);
+        for file in &files {
+            if let Ok(target) = scanner::move_file_to_category(
+                file,
+                &target_dir,
+                &self.drag_action,
+                &self.config,
+                &mut self.added_record,
+            ) {
+                self.status_msg = format!("已添加: {}", target.file_name().unwrap_or_default().to_string_lossy());
+            }
+        }
+        self.refresh_tools();
+    }
+
+    /// 保存配置
+    pub fn save_config(&mut self) {
+        let _ = self.config.save();
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        ui::main_panel(self, ctx);
+    }
+}
