@@ -109,6 +109,16 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                     if ui.button("＋ 导入文件").clicked() { app.show_import_files = true; }
                     ui.selectable_value(&mut app.drag_action, DragAction::Copy, "复制导入");
                     ui.selectable_value(&mut app.drag_action, DragAction::Move, "移动导入");
+                    if !app.selected_tool_paths.is_empty() {
+                        ui.label(format!("已选 {}", app.selected_tool_paths.len()));
+                        if ui.button("删除选中").clicked() {
+                            app.pending_delete_tools = app.current_tools
+                                .iter()
+                                .filter(|tool| app.selected_tool_paths.contains(&tool.path))
+                                .cloned()
+                                .collect();
+                        }
+                    }
                 });
             });
             ui.add_space(14.0);
@@ -180,6 +190,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
     if app.show_import_files { import_files_dialog(ctx, app); }
     if let Some(idx) = app.edit_name_tool.take() { edit_name_dialog(ctx, app, idx); }
     if let Some(idx) = app.edit_note_tool.take() { edit_note_dialog(ctx, app, idx); }
+    if !app.pending_delete_tools.is_empty() { delete_confirmation_dialog(ctx, app); }
 }
 
 fn apply_theme(ctx: &egui::Context, dark: bool) {
@@ -234,6 +245,11 @@ fn tool_card(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, tool: &Tool,
         ui.set_min_width(165.0);
         ui.set_max_width(230.0);
         ui.horizontal(|ui| {
+            let mut selected = app.selected_tool_paths.contains(&tool.path);
+            if ui.checkbox(&mut selected, "").changed() {
+                if selected { app.selected_tool_paths.insert(tool.path.clone()); }
+                else { app.selected_tool_paths.remove(&tool.path); }
+            }
             ui.label(egui::RichText::new(crate::icons::get_tool_icon(&tool.path, &tool.name, &tool.type_category, &tool.ext)).size(26.0));
             ui.vertical(|ui| {
                 ui.label(egui::RichText::new(&tool.name).strong());
@@ -264,6 +280,10 @@ fn tool_card(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, tool: &Tool,
                 if ui.small_button("定位").clicked() {
                     let _ = open::that(std::path::Path::new(&tool.path).parent().unwrap_or(std::path::Path::new(".")));
                 }
+                if ui.small_button("删除文件…").clicked() {
+                    app.pending_delete_tools = vec![tool.clone()];
+                    app.context_menu_tool = None;
+                }
             });
         }
     });
@@ -274,6 +294,11 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context) {
         ui.strong("名称"); ui.strong("分类"); ui.strong("类型"); ui.strong("大小"); ui.strong("路径"); ui.strong("操作"); ui.end_row();
         for i in 0..app.current_tools.len() {
             let tool = app.current_tools[i].clone();
+            let mut selected = app.selected_tool_paths.contains(&tool.path);
+            if ui.checkbox(&mut selected, "").changed() {
+                if selected { app.selected_tool_paths.insert(tool.path.clone()); }
+                else { app.selected_tool_paths.remove(&tool.path); }
+            }
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(crate::icons::get_tool_icon(&tool.path, &tool.name, &tool.type_category, &tool.ext)).size(20.0));
                 ui.vertical(|ui| {
@@ -292,10 +317,47 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context) {
                     app.edit_name_tool = Some(i);
                     app.edit_name_value = tool.name.clone();
                 }
+                if ui.small_button("定位").clicked() {
+                    let _ = open::that(std::path::Path::new(&tool.path).parent().unwrap_or(std::path::Path::new(".")));
+                }
+                if ui.small_button("删除…").clicked() {
+                    app.pending_delete_tools = vec![tool.clone()];
+                }
             });
             ui.end_row();
         }
     });
+}
+
+
+fn delete_confirmation_dialog(ctx: &egui::Context, app: &mut App) {
+    let count = app.pending_delete_tools.len();
+    egui::Window::new("确认删除工具文件")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(430.0)
+        .show(ctx, |ui| {
+            ui.colored_label(
+                egui::Color32::from_rgb(210, 105, 65),
+                "危险操作：这会从磁盘删除实际文件，而不只是从列表隐藏。",
+            );
+            ui.label(format!("即将删除 {} 个工具文件及其关联的自定义图标和记录。", count));
+            ui.label("此操作不可撤销。请确认已备份或不再需要这些文件。");
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("取消").clicked() {
+                    app.pending_delete_tools.clear();
+                }
+                if ui.button("确认删除文件").clicked() {
+                    let pending = std::mem::take(&mut app.pending_delete_tools);
+                    for tool in &pending {
+                        app.delete_tool(tool);
+                    }
+                    app.selected_tool_paths.clear();
+                    app.status_msg = format!("已提交删除 {} 个工具文件", pending.len());
+                }
+            });
+        });
 }
 
 fn welcome_dialog(ctx: &egui::Context, app: &mut App) {
@@ -307,14 +369,15 @@ fn welcome_dialog(ctx: &egui::Context, app: &mut App) {
 }
 
 fn category_settings_dialog(ctx: &egui::Context, app: &mut App) {
-    let mut new_cat = String::new();
     egui::Window::new("分类设置").default_size([420.0, 360.0]).show(ctx, |ui| {
         ui.heading("新建分类");
         ui.horizontal(|ui| {
-            ui.text_edit_singleline(&mut new_cat);
-            if ui.button("添加").clicked() && !new_cat.trim().is_empty() {
-                app.config.add_main_category(new_cat.trim());
+            ui.text_edit_singleline(&mut app.category_input);
+            if ui.button("添加").clicked() && !app.category_input.trim().is_empty() {
+                let name = app.category_input.trim().to_string();
+                app.config.add_main_category(&name);
                 let _ = app.config.save();
+                app.category_input.clear();
                 app.refresh_tools();
             }
         });
@@ -370,17 +433,17 @@ fn archive_manager_dialog(ctx: &egui::Context, app: &mut App) {
 }
 
 fn auto_record_dialog(ctx: &egui::Context, app: &mut App) {
-    egui::Window::new("自动记录设置").default_size([420.0, 260.0]).show(ctx, |ui| {
+    egui::Window::new("自动记录设置").default_size([440.0, 250.0]).show(ctx, |ui| {
+        ui.heading("工具使用记录");
+        ui.label("开启后，每次通过管理箱启动工具时，自动记录启动时间和累计使用次数。");
+        ui.add_space(8.0);
         if ui.checkbox(&mut app.auto_record, "启用自动记录").changed() {
             app.config.set("General", "auto_record", if app.auto_record { "1" } else { "0" });
             let _ = app.config.save();
+            app.status_msg = if app.auto_record { "自动记录已开启".into() } else { "自动记录已关闭".into() };
         }
-        let interval = app.config.get_int("General", "scan_interval", 30);
-        ui.horizontal(|ui| {
-            ui.label(format!("扫描间隔：{} 秒", interval));
-            if ui.button("−").clicked() { app.config.set("General", "scan_interval", &(interval - 5).max(5).to_string()); let _ = app.config.save(); }
-            if ui.button("＋").clicked() { app.config.set("General", "scan_interval", &(interval + 5).to_string()); let _ = app.config.save(); }
-        });
+        ui.separator();
+        ui.label("关闭后仍可正常启动工具，但不会新增使用记录。");
         if ui.button("关闭").clicked() { app.show_auto_record_settings = false; }
     });
 }
