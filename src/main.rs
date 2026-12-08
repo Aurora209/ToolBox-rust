@@ -88,6 +88,9 @@ pub struct App {
     // 当前显示的工具列表
     pub current_tools: Vec<Tool>,
     pub current_category_name: String,
+    pub category_input: String,
+    pub selected_tool_paths: std::collections::HashSet<String>,
+    pub pending_delete_tools: Vec<Tool>,
 
     // 对话框
     pub show_category_settings: bool,
@@ -133,6 +136,9 @@ impl Default for App {
             auto_record,
             current_tools: Vec::new(),
             current_category_name: "所有工具".into(),
+            category_input: String::new(),
+            selected_tool_paths: std::collections::HashSet::new(),
+            pending_delete_tools: Vec::new(),
             show_category_settings: false,
             show_tools_record: false,
             show_archive_manager: false,
@@ -177,12 +183,15 @@ impl App {
             &self.search_query,
             &self.type_filter,
         );
+        // 过滤条件或分类变化后，只保留当前仍可见的选择，避免误批量操作。
+        self.selected_tool_paths
+            .retain(|path| self.current_tools.iter().any(|tool| tool.path == *path));
     }
 
     /// 运行工具
     pub fn run_tool(&mut self, tool: &Tool) {
+        // 运行结果与错误状态由 runner 写入，避免在这里覆盖失败提示。
         runner::run_or_extract(self, tool);
-        self.status_msg = format!("运行: {}", tool.name);
     }
 
     /// 删除工具
