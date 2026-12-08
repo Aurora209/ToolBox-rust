@@ -153,11 +153,13 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
 
             let total = app.current_tools.len();
             let archives = app.current_tools.iter().filter(|t| t.type_category == "压缩包").count();
+            let shortcuts = app.current_tools.iter().filter(|t| t.ext.eq_ignore_ascii_case(".lnk")).count();
             let records = app.tools_record.records.len();
-            ui.columns(3, |cols| {
+            ui.columns(4, |cols| {
                 metric_card(&mut cols[0], "工具总数", &total.to_string(), "当前筛选结果");
-                metric_card(&mut cols[1], "使用记录", &records.to_string(), "累计使用过的工具");
-                metric_card(&mut cols[2], "压缩包", &archives.to_string(), "当前列表中的压缩包");
+                metric_card(&mut cols[1], "使用记录", &records.to_string(), "累计启动记录");
+                metric_card(&mut cols[2], "快捷方式", &shortcuts.to_string(), "当前列表中的快捷方式");
+                metric_card(&mut cols[3], "压缩包", &archives.to_string(), "当前列表中的压缩包");
             });
             ui.add_space(14.0);
 
@@ -253,12 +255,20 @@ fn tool_card(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, tool: &Tool,
             ui.label(egui::RichText::new(crate::icons::get_tool_icon(&tool.path, &tool.name, &tool.type_category, &tool.ext)).size(26.0));
             ui.vertical(|ui| {
                 ui.label(egui::RichText::new(&tool.name).strong());
-                ui.label(egui::RichText::new(&tool.type_category).weak().size(10.0));
+                ui.label(egui::RichText::new(format!("{} · {}", tool.category, tool.type_category)).weak().size(10.0));
             });
         });
         ui.add_space(4.0);
-        ui.label(egui::RichText::new(&tool.note).weak().small());
-        ui.label(egui::RichText::new(&tool.size).weak().small());
+        if !tool.note.is_empty() {
+            ui.label(egui::RichText::new(&tool.note).weak().small());
+        }
+        let version_line = if tool.version.is_empty() {
+            tool.size.clone()
+        } else {
+            format!("{} · {}", tool.version, tool.size)
+        };
+        ui.label(egui::RichText::new(version_line).weak().small());
+        ui.add(egui::Label::new(egui::RichText::new(&tool.path).weak().small()).truncate());
         ui.separator();
         ui.horizontal(|ui| {
             if ui.small_button("▶ 运行").clicked() { app.run_tool(tool); }
