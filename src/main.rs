@@ -195,10 +195,11 @@ impl App {
     }
 
     /// 删除工具
-    pub fn delete_tool(&mut self, tool: &Tool) {
-        runner::delete_tool(self, tool);
+    pub fn delete_tool(&mut self, tool: &Tool) -> Result<(), String> {
+        runner::delete_tool(self, tool)?;
         self.refresh_tools();
         self.status_msg = format!("已删除: {}", tool.name);
+        Ok(())
     }
 
     /// 复制路径
