@@ -5,6 +5,7 @@ mod config;
 mod model;
 mod scanner;
 mod duplicates;
+mod smart;
 mod record;
 mod archive;
 mod runner;
@@ -101,6 +102,10 @@ pub struct App {
     pub show_import_files: bool,
     pub show_welcome: bool,
     pub show_duplicates: bool,
+    pub show_smart: bool,
+    pub smart_report: Option<smart::Report>,
+    pub smart_scan: Option<std::sync::mpsc::Receiver<smart::Report>>,
+    pub smart_results: Vec<String>,
     pub duplicate_report: Option<duplicates::ScanReport>,
     pub duplicate_scan: Option<std::sync::mpsc::Receiver<duplicates::ScanReport>>,
     pub duplicate_scan_error: Option<String>,
@@ -161,6 +166,10 @@ impl Default for App {
             show_import_files: false,
             show_welcome: true,
             show_duplicates: false,
+            show_smart: false,
+            smart_report: None,
+            smart_scan: None,
+            smart_results: Vec::new(),
             duplicate_report: None,
             duplicate_scan: None,
             duplicate_scan_error: None,
@@ -296,6 +305,71 @@ impl App {
         Ok(())
     }
 
+    pub fn start_smart_scan(&mut self, files: Vec<PathBuf>, folder: Option<PathBuf>) {
+        if self.smart_scan.is_some() { return; }
+        self.smart_results.clear();
+        self.smart_report = None;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        match std::thread::Builder::new().name("smart-identification".into()).spawn(move || {
+            let _ = sender.send(smart::scan(files, folder));
+        }) {
+            Ok(_) => self.smart_scan = Some(receiver),
+            Err(error) => self.smart_results.push(error.to_string()),
+        }
+    }
+
+    pub fn smart_categories(&self) -> Vec<String> {
+        let mut result = Vec::new();
+        for (i, cat) in self.config.get_categories().into_iter().enumerate() {
+            result.push(cat.clone());
+            for sub in self.config.get_subcategories((i+1) as i64) {
+                result.push(format!("{}/{}", cat, sub));
+            }
+        }
+        result
+    }
+
+    pub fn import_smart_selection(&mut self) {
+        let categories = self.smart_categories();
+        let Some(report) = &self.smart_report else { return; };
+        let mut groups: std::collections::BTreeMap<String, Vec<(String, String)>> = std::collections::BTreeMap::new();
+        let mut results = Vec::new();
+        for item in report.candidates.iter().filter(|c| c.selected) {
+            if !categories.contains(&item.destination) {
+                results.push(format!("未选择有效目标分类：{}", item.path.display()));
+                continue;
+            }
+            let safe_path = item.path.canonicalize();
+            let root = self.storage_path.canonicalize();
+            if !matches!((&safe_path, &root), (Ok(path), Ok(root)) if !path.starts_with(root)) {
+                results.push(format!("文件已在工具库中或路径无法核验，未整理：{}", item.path.display()));
+                continue;
+            }
+            groups.entry(item.destination.clone()).or_default().push((item.path.to_string_lossy().into_owned(),
+                if item.use_name { item.name.clone() } else { String::new() }));
+        }
+        let previous = (self.selected_category.clone(), self.showing_all, self.drag_action);
+        self.drag_action = DragAction::Copy;
+        for (category, entries) in groups {
+            self.selected_category = Some(category.clone());
+            self.showing_all = false;
+            let files = entries.iter().map(|(path, _)| path.clone()).collect();
+            let names = entries.into_iter().collect();
+            self.import_tools_named(files, false, &names);
+            results.push(format!("{}：{}", category, self.status_msg));
+            results.extend(self.import_details.iter().cloned());
+        }
+        self.selected_category = previous.0;
+        self.showing_all = previous.1;
+        self.drag_action = previous.2;
+        self.refresh_tools();
+        self.smart_results = results;
+        if let Some(report) = &mut self.smart_report {
+            for item in &mut report.candidates { item.selected = false; }
+        }
+        self.status_msg = "智能分类导入已结束，请查看结果。".into();
+    }
+
     pub fn start_duplicate_scan(&mut self) {
         if self.duplicate_scan.is_some() { return; }
         let root = self.storage_path.clone();
@@ -316,6 +390,10 @@ impl App {
     }
 
     pub fn import_tools(&mut self, files: Vec<String>, allow_duplicates: bool) {
+        self.import_tools_named(files, allow_duplicates, &std::collections::HashMap::new());
+    }
+
+    fn import_tools_named(&mut self, files: Vec<String>, allow_duplicates: bool, names: &std::collections::HashMap<String,String>) {
         self.import_details.clear();
         if self.showing_all || self.selected_category.is_none() {
             self.status_msg = "请先选择一个分类，再导入文件".into();
@@ -368,6 +446,9 @@ impl App {
                         .and_then(|name| name.to_str())
                         .unwrap_or("未命名工具")
                         .to_string();
+                    if let Some(name) = names.get(file).filter(|n| !n.trim().is_empty()) {
+                        self.config.set_tool_name(&stored_path, name);
+                    }
                     let stored_version = model::read_file_version(&target_path).unwrap_or_default();
                     let category = self.selected_category.clone().unwrap_or_default();
                     self.added_record.record_added(
@@ -429,6 +510,26 @@ impl eframe::App for App {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     ctx.request_repaint_after(std::time::Duration::from_millis(150));
                 }
+            }
+        }
+        if let Some(receiver) = &self.smart_scan {
+            match receiver.try_recv() {
+                Ok(mut report) => {
+                    let categories = self.smart_categories();
+                    for item in &mut report.candidates {
+                        if categories.contains(&item.suggestion) {
+                            item.destination = item.suggestion.clone();
+                            item.selected = true;
+                        }
+                    }
+                    self.smart_report = Some(report);
+                    self.smart_scan = None;
+                },
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.smart_scan = None;
+                    self.smart_results.push("识别线程异常结束，请重新扫描。".into());
+                },
+                Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(150)),
             }
         }
         ui::main_panel(self, ctx);

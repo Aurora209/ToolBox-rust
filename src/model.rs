@@ -176,6 +176,12 @@ fn read_pe_file_version(path: &Path) -> Option<String> {
 
 #[cfg(windows)]
 fn read_msi_product_version(path: &Path) -> Option<String> {
+    read_msi_property(path, "ProductVersion")
+}
+
+#[cfg(windows)]
+pub(crate) fn read_msi_property(path: &Path, property: &str) -> Option<String> {
+    if !matches!(property, "ProductName" | "Manufacturer" | "ProductVersion") { return None; }
     use std::os::windows::ffi::OsStrExt;
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::System::ApplicationInstallationAndServicing::{
@@ -184,7 +190,7 @@ fn read_msi_product_version(path: &Path) -> Option<String> {
     };
 
     let wide_path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    let query: Vec<u16> = r#"SELECT `Value` FROM `Property` WHERE `Property`='ProductVersion'"#
+    let query: Vec<u16> = format!("SELECT `Value` FROM `Property` WHERE `Property`='{}'", property)
         .encode_utf16().chain(Some(0)).collect();
 
     let mut database = MSIHANDLE::default();

@@ -100,6 +100,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             if nav_action(ui, "工具记录", "clock", false, palette).clicked() { app.show_tools_record = true; }
             if nav_action(ui, "压缩包管理", "archive", false, palette).clicked() { app.show_archive_manager = true; }
             if nav_action(ui, "重复文件检测", "link", false, palette).clicked() { app.show_duplicates = true; }
+            if nav_action(ui, "智能分类整理", "folder", false, palette).clicked() { app.show_smart = true; }
             if nav_action(ui, "自动记录设置", "sliders", false, palette).clicked() { app.show_auto_record_settings = true; }
             if nav_action(ui, "使用帮助", "help", false, palette).clicked() { app.show_welcome = true; }
         });
@@ -248,6 +249,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
     if app.show_tools_record { tools_record_dialog(ctx, app); }
     if app.show_archive_manager { archive_manager_dialog(ctx, app); }
     if app.show_duplicates { duplicates_dialog(ctx, app, palette); }
+    if app.show_smart { smart_dialog(ctx, app, palette); }
     if app.show_auto_record_settings { auto_record_dialog(ctx, app); }
     if app.show_import_files { import_files_dialog(ctx, app, palette); }
     if let Some(idx) = app.edit_name_tool { edit_name_dialog(ctx, app, idx); }
@@ -1390,6 +1392,91 @@ fn edit_version_dialog(ctx: &egui::Context, app: &mut App, idx: usize) {
         });
     });
     if !open { app.edit_version_tool = None; }
+}
+
+fn smart_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
+    let mut open = true;
+    let mut close = false;
+    standard_dialog(ctx, "智能分类整理", "smart_dialog_v1", &mut open, |ui| {
+        dialog_body(ui, |ui| {
+            dialog_heading(ui, p, "folder", "智能分类整理", "读取本地文件信息，推荐分类，确认后复制入库。");
+            ui.label("不会运行安装包、联网查询或移动源文件。文件信息并不代表真实性或安全性。");
+            if app.smart_scan.is_some() {
+                ui.horizontal(|ui| { ui.spinner(); ui.label("正在识别文件…"); });
+            } else {
+                ui.horizontal(|ui| {
+                    if primary_button(ui, "选择多个文件", p).clicked() {
+                        if let Some(paths) = rfd::FileDialog::new().pick_files() {
+                            app.start_smart_scan(paths, None);
+                        }
+                    }
+                    if ui.button("扫描下载文件夹").clicked() {
+                        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                            app.start_smart_scan(Vec::new(), Some(folder));
+                        }
+                    }
+                });
+                ui.label(egui::RichText::new("文件夹扫描仅检查所选目录第一层，且仅限工具库支持的文件类型。").size(11.0).color(p.text_secondary));
+            }
+            let categories = app.smart_categories();
+            if categories.is_empty() {
+                if ui.button("先创建分类").clicked() { app.show_category_settings = true; }
+            } else if ui.button("管理分类").clicked() { app.show_category_settings = true; }
+            if let Some(report) = &mut app.smart_report {
+                ui.separator();
+                ui.strong(format!("识别结果：{} 个文件", report.candidates.len()));
+                if !report.errors.is_empty() {
+                    egui::CollapsingHeader::new(format!("识别异常（{}）", report.errors.len())).show(ui, |ui| {
+                        for error in &report.errors { ui.label(error); }
+                    });
+                }
+                for (i, item) in report.candidates.iter_mut().enumerate() {
+                    ui.push_id(i, |ui| {
+                        egui::Frame::group(ui.style()).fill(p.content).inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut item.selected, "");
+                                ui.strong(&item.name);
+                            });
+                            ui.label(egui::RichText::new(item.path.to_string_lossy().as_ref()).size(11.0).color(p.text_secondary));
+                            ui.label(format!("名称来源：{}", item.source));
+                            if !item.publisher.is_empty() { ui.label(format!("发布者字段：{}", item.publisher)); }
+                            if !item.description.is_empty() { ui.label(format!("描述：{}", item.description)); }
+                            if !item.version.is_empty() { ui.label(format!("版本：{}", item.version)); }
+                            ui.label(format!("建议：{} · {}", if item.suggestion.is_empty() { "待分类" } else { &item.suggestion }, item.reason));
+                            ui.horizontal(|ui| {
+                                ui.label("目标分类");
+                                egui::ComboBox::from_id_salt("smart_destination")
+                                    .selected_text(if item.destination.is_empty() { "请选择" } else { &item.destination })
+                                    .width(220.0)
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut item.destination, String::new(), "请选择");
+                                        for cat in &categories { ui.selectable_value(&mut item.destination, cat.clone(), cat); }
+                                    });
+                            });
+                            ui.checkbox(&mut item.use_name, "使用下方名称作为入库显示名称");
+                            if item.use_name {
+                                ui.text_edit_singleline(&mut item.name);
+                            }
+                        });
+                    });
+                }
+            }
+            if !app.smart_results.is_empty() {
+                ui.separator();
+                ui.strong("整理结果");
+                for result in &app.smart_results { ui.label(result); }
+            }
+        });
+        dialog_footer(ui, |ui| {
+            if dialog_done(ui) { close = true; }
+            let ready = app.smart_report.as_ref().map(|r| r.candidates.iter().any(|c| c.selected)).unwrap_or(false);
+            if ui.add_enabled_ui(ready && app.smart_scan.is_none(), |ui| primary_button(ui, "确认复制入库", p)).inner.clicked() {
+                app.import_smart_selection();
+            }
+        });
+    });
+    app.show_smart = open && !close;
 }
 
 fn duplicates_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
