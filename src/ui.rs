@@ -624,23 +624,47 @@ fn valid_category_name(name: &str) -> bool {
 fn category_settings_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
     let mut open = true;
     let mut close = false;
-    egui::Window::new("分类设置").open(&mut open)
-        .collapsible(false).default_width(490.0).show(ctx, |ui| {
-        ui.heading("管理工具分类");
-        ui.label(egui::RichText::new("为不同用途的软件建立独立目录。").color(p.text_secondary));
+    egui::Window::new("分类设置")
+        .id(egui::Id::new("category_settings_compact"))
+        .open(&mut open)
+        .collapsible(false)
+        .auto_sized()
+        .frame(egui::Frame::window(&ctx.style())
+            .fill(p.card)
+            .rounding(egui::Rounding::same(12.0))
+            .inner_margin(egui::Margin::same(18.0)))
+        .show(ctx, |ui| {
+        ui.set_width(460.0);
+        ui.horizontal(|ui| {
+            icon_tile(ui, "folder", p, 38.0);
+            ui.vertical(|ui| {
+                ui.label(egui::RichText::new("管理工具分类").size(19.0).strong().color(p.text));
+                ui.label(egui::RichText::new("按用途整理软件，创建独立存储目录。").color(p.text_secondary).size(12.0));
+            });
+        });
         ui.add_space(8.0);
-        egui::Frame::group(ui.style()).fill(p.card)
+        egui::Frame::group(ui.style()).fill(p.content)
             .stroke(egui::Stroke::new(1.0,p.border))
             .rounding(egui::Rounding::same(10.0))
             .inner_margin(egui::Margin::same(14.0)).show(ui, |ui| {
-            ui.strong("新建主分类");
+            ui.set_min_width(ui.available_width());
+            ui.label(egui::RichText::new("新建主分类").strong().color(p.text));
+            ui.add_space(3.0);
             ui.horizontal(|ui| {
-                let input = ui.add(egui::TextEdit::singleline(&mut app.category_input)
-                    .hint_text("例如：办公工具").desired_width(260.0));
+                let input_width = (ui.available_width() - 106.0 - ui.spacing().item_spacing.x).max(100.0);
+                let input = ui.add_sized([input_width, 34.0],
+                    egui::TextEdit::singleline(&mut app.category_input)
+                        .margin(egui::Margin::symmetric(10.0, 7.0))
+                        .text_color(p.text)
+                        .hint_text(egui::RichText::new("例如：办公工具").color(p.text_secondary)));
                 let name = app.category_input.trim().to_string();
                 let duplicate = app.config.get_categories().iter().any(|c| c.to_lowercase() == name.to_lowercase());
                 let valid = valid_category_name(&name) && !duplicate;
-                let clicked = ui.add_enabled_ui(valid, |ui| primary_button(ui,"创建分类",p)).inner.clicked();
+                let clicked = ui.add_enabled(valid,
+                    egui::Button::new(egui::RichText::new("创建分类").color(egui::Color32::WHITE))
+                        .fill(p.accent).stroke(egui::Stroke::NONE)
+                        .rounding(egui::Rounding::same(8.0))
+                        .min_size(egui::vec2(106.0, 34.0))).clicked();
                 let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if valid && (clicked || enter) {
                     let target = app.storage_path.join(&name);
@@ -675,16 +699,29 @@ fn category_settings_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette)
         });
         ui.add_space(10.0);
         let categories = app.config.get_categories();
-        ui.strong(format!("已有分类（{}）",categories.len()));
+        ui.label(egui::RichText::new(format!("已有分类（{}）", categories.len())).size(15.0).strong().color(p.text));
         if categories.is_empty() {
-            ui.label(egui::RichText::new("还没有分类，请在上方创建。").color(p.text_secondary));
-        }
-        egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+            egui::Frame::group(ui.style())
+                .fill(p.content)
+                .stroke(egui::Stroke::new(1.0, p.border))
+                .rounding(egui::Rounding::same(10.0))
+                .inner_margin(egui::Margin::same(14.0))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.vertical_centered(|ui| {
+                        icon_tile(ui, "folder", p, 32.0);
+                        ui.label(egui::RichText::new("暂无分类").strong().color(p.text));
+                        ui.label(egui::RichText::new("在上方输入名称，即可创建第一个分类。").color(p.text_secondary).size(12.0));
+                    });
+                });
+        } else {
+        egui::ScrollArea::vertical().max_height(200.0).auto_shrink([false, true]).show(ui, |ui| {
             for (i, cat) in categories.iter().enumerate() {
                 ui.push_id(i, |ui| {
                     ui.horizontal(|ui| {
                         icon_tile(ui,"folder",p,27.0);
-                        ui.label(cat);
+                        let label_width = (ui.available_width() - 76.0).max(60.0);
+                        ui.add_sized([label_width, 28.0], egui::Label::new(cat).truncate()).on_hover_text(cat);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.menu_button("移除", |ui| {
                                 ui.label("仅移除分类登记，保留磁盘中的文件。");
@@ -708,10 +745,17 @@ fn category_settings_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette)
                 });
             }
         });
-        ui.label(egui::RichText::new(&app.status_msg).color(p.text_secondary));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui| {
-            if ui.button("关闭").clicked() { close = true; }
-        });
+        }
+        ui.add_space(4.0);
+        if !app.status_msg.is_empty() && app.status_msg != "就绪" {
+            ui.label(egui::RichText::new(&app.status_msg).size(12.0).color(p.text_secondary));
+        }
+        ui.separator();
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 36.0),
+            egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add_sized([82.0, 32.0], egui::Button::new("完成")).clicked() { close = true; }
+            });
+        
     });
     app.show_category_settings = open && !close;
 }
