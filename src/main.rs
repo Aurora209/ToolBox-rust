@@ -234,10 +234,12 @@ impl App {
     }
 
     /// 编辑备注
-    pub fn edit_note(&mut self, tool: &Tool, new_note: &str) {
-        record::edit_note(self, &tool.path, new_note);
+    pub fn edit_note(&mut self, tool: &Tool, new_note: &str) -> Result<(), String> {
+        record::edit_note(self, &tool.path, new_note)
+            .map_err(|error| format!("备注保存失败：{}", error))?;
         self.refresh_tools();
-        self.status_msg = "备注已更新".into();
+        self.status_msg = "备注已保存".into();
+        Ok(())
     }
 
     /// 拖放处理
@@ -273,15 +275,37 @@ impl App {
                 &self.config,
                 &mut self.added_record,
             ) {
-                Ok(_) => success += 1,
+                Ok(target_path) => {
+                    let stored_path = target_path.to_string_lossy().to_string();
+                    let stored_name = target_path.file_stem()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("未命名工具")
+                        .to_string();
+                    let stored_version = model::read_file_version(&target_path).unwrap_or_default();
+                    let category = self.selected_category.clone().unwrap_or_default();
+                    self.added_record.record_added(
+                        &mut self.config,
+                        &stored_path,
+                        &stored_name,
+                        &category,
+                        "",
+                        &stored_version,
+                    );
+                    success += 1;
+                }
                 Err(e) => failures.push(format!("{}：{}", file, e)),
+            }
+        }
+        if success > 0 {
+            if let Err(error) = self.config.save() {
+                failures.push(format!("文件已导入，但添加时间和版本记录保存失败：{}", error));
             }
         }
         self.refresh_tools();
         self.status_msg = if failures.is_empty() {
-            format!("导入成功：{} 个文件", success)
+            format!("导入成功：{} 个文件，已记录添加时间及可读取的版本", success)
         } else {
-            format!("导入成功 {} 个，未导入 {} 个。{}", success, failures.len(), failures[0])
+            format!("导入成功 {} 个，另有 {} 项需要处理。{}", success, failures.len(), failures[0])
         };
     }
 
