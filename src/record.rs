@@ -416,6 +416,35 @@ impl AddedRecord {
     }
 }
 
+#[cfg(test)]
+mod added_record_tests {
+    use super::AddedRecord;
+    use crate::config::Config;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn records_import_time_and_detected_version_for_the_stored_path() {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("toolbox-added-record-{}-{}", std::process::id(), nonce));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut config = Config::load(&dir);
+        let mut record = AddedRecord { entries: HashMap::new() };
+        let path = r"C:\Storage\网络工具\sample.exe";
+
+        record.record_added(&mut config, path, "sample", "网络工具", "", "1.2.3.4");
+        let entry = record.lookup(path, &config).unwrap();
+        assert!(!entry.add_time.is_empty());
+        assert_eq!(entry.version, "1.2.3.4");
+        assert_eq!(entry.category, "网络工具");
+
+        let normalized = path.replace('/', "\\").to_ascii_lowercase();
+        assert!(config.get_tool_added_record(&normalized).is_some());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// 修改工具名称
 pub fn rename_tool(app: &mut crate::App, tool_path: &str, new_name: &str) {
     if new_name.is_empty() {
