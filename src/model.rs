@@ -84,7 +84,6 @@ pub fn get_emoji_icon(file_type: &str, ext: &str) -> &'static str {
 /// 没有嵌入版本信息时返回 None，不猜测或从文件名推断。
 #[cfg(windows)]
 pub fn read_file_version(path: &Path) -> Option<String> {
-    use std::os::windows::ffi::OsStrExt;
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {
         "exe" => read_pe_file_version(path),
