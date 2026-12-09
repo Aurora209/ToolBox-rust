@@ -739,24 +739,30 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: The
                         widths[col],
                         (&tool.path, "python_table_cell_v3", col),
                         |cell| match col {
-                            0 => table_cell_text(
-                                cell,
-                                &(i + 1).to_string(),
-                                secondary_text,
-                                egui::Align::Center,
-                            ),
-                            1 => table_cell_text(
-                                cell,
-                                &tool.name,
-                                primary_text,
-                                egui::Align::Min,
-                            ),
-                            2 => table_cell_text(
-                                cell,
-                                &tool.category,
-                                primary_text,
-                                egui::Align::Center,
-                            ),
+                            0 => {
+                                table_cell_text(
+                                    cell,
+                                    &(i + 1).to_string(),
+                                    secondary_text,
+                                    egui::Align::Center,
+                                );
+                            }
+                            1 => {
+                                table_cell_text(
+                                    cell,
+                                    &tool.name,
+                                    primary_text,
+                                    egui::Align::Min,
+                                );
+                            }
+                            2 => {
+                                table_cell_text(
+                                    cell,
+                                    &tool.category,
+                                    primary_text,
+                                    egui::Align::Center,
+                                );
+                            }
                             3 => {
                                 let value = if tool.version.is_empty() {
                                     "—"
@@ -787,12 +793,14 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: The
                                     egui::Align::Center,
                                 );
                             }
-                            5 => table_cell_text(
-                                cell,
-                                &tool.type_category,
-                                primary_text,
-                                egui::Align::Center,
-                            ),
+                            5 => {
+                                table_cell_text(
+                                    cell,
+                                    &tool.type_category,
+                                    primary_text,
+                                    egui::Align::Center,
+                                );
+                            }
                             _ => {
                                 let empty = tool.note.trim().is_empty();
                                 let value = if empty { "添加备注…" } else { tool.note.as_str() };
