@@ -268,7 +268,7 @@ mod tests {
     fn note_storage_round_trips_multiline_and_legacy_plain_text() {
         let mut config = Config { ini: Config::create_default_ini(), path: PathBuf::new() };
         let path = r"C:\\Storage\\Network\\tool.exe";
-        let multiline = "第一行备注\\n第二行备注 | 参数说明";
+        let multiline = "第一行备注\n第二行备注 | 参数说明";
         config.set_tool_note(path, multiline);
         assert_eq!(config.get_tool_note(path).as_deref(), Some(multiline));
 
