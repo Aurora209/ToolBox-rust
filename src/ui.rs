@@ -567,12 +567,16 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: The
         w
     });
 
+    // The last "备注" column absorbs spare width so the table always fills the workspace.
+    let fixed_width: f32 = widths[..6].iter().sum();
+    widths[6] = (available - fixed_width).max(LIST_MIN_WIDTHS[6]);
+
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new("拖动表头分隔线可调整列宽").size(12.0).color(palette.text_secondary));
         if ui.small_button("重置列宽").clicked() {
             widths = LIST_DEFAULT_WIDTHS;
-            let base: f32 = widths.iter().sum();
-            widths[6] += (available - base).max(0.0);
+            let fixed_width: f32 = widths[..6].iter().sum();
+            widths[6] = (available - fixed_width).max(LIST_MIN_WIDTHS[6]);
         }
     });
 
