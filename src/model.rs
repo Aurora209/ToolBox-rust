@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// 显示模式
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -76,6 +76,176 @@ pub fn get_emoji_icon(file_type: &str, ext: &str) -> &'static str {
             "文档" => "📄",
             _ => "📎",
         },
+    }
+}
+
+/// 从文件自身的版本资源读取软件版本。
+/// Windows EXE 读取 PE 版本资源；MSI 读取 Property 表中的 ProductVersion。
+/// 没有嵌入版本信息时返回 None，不猜测或从文件名推断。
+#[cfg(windows)]
+pub fn read_file_version(path: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "exe" => read_pe_file_version(path),
+        "msi" => read_msi_product_version(path),
+        _ => None,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn read_file_version(_path: &Path) -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
+fn format_fixed_version(ms: u32, ls: u32) -> String {
+    format!(
+        "{}.{}.{}.{}",
+        (ms >> 16) & 0xffff,
+        ms & 0xffff,
+        (ls >> 16) & 0xffff,
+        ls & 0xffff
+    )
+}
+
+#[cfg(windows)]
+fn read_pe_file_version(path: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
+    };
+
+    let wide_path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let size = unsafe { GetFileVersionInfoSizeW(PCWSTR(wide_path.as_ptr()), None) };
+    if size == 0 {
+        return None;
+    }
+
+    let mut data = vec![0u8; size as usize];
+    unsafe {
+        GetFileVersionInfoW(
+            PCWSTR(wide_path.as_ptr()),
+            0,
+            size,
+            data.as_mut_ptr().cast(),
+        )
+    }.ok()?;
+
+    let root: Vec<u16> = "\\".encode_utf16().chain(Some(0)).collect();
+    let mut value_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+    let mut value_len = 0u32;
+    let ok = unsafe {
+        VerQueryValueW(
+            data.as_ptr().cast(),
+            PCWSTR(root.as_ptr()),
+            &mut value_ptr,
+            &mut value_len,
+        )
+    };
+    if !ok.as_bool()
+        || value_ptr.is_null()
+        || value_len < std::mem::size_of::<VS_FIXEDFILEINFO>() as u32
+    {
+        return None;
+    }
+
+    // Version resource data is not guaranteed to be aligned for a Rust reference.
+    let info = unsafe { std::ptr::read_unaligned(value_ptr.cast::<VS_FIXEDFILEINFO>()) };
+    if info.dwSignature != 0xFEEF04BD {
+        return None;
+    }
+
+    let (ms, ls) = if info.dwProductVersionMS != 0 || info.dwProductVersionLS != 0 {
+        (info.dwProductVersionMS, info.dwProductVersionLS)
+    } else {
+        (info.dwFileVersionMS, info.dwFileVersionLS)
+    };
+    Some(format_fixed_version(ms, ls))
+}
+
+#[cfg(windows)]
+fn read_msi_product_version(path: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::System::ApplicationInstallationAndServicing::{
+        MsiCloseHandle, MsiDatabaseOpenViewW, MsiOpenDatabaseW, MsiRecordGetStringW,
+        MsiViewExecute, MsiViewFetch, MSIDBOPEN_READONLY,
+    };
+
+    let wide_path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let query: Vec<u16> = "SELECT \`Value\` FROM \`Property\` WHERE \`Property\`='ProductVersion'"
+        .encode_utf16().chain(Some(0)).collect();
+
+    let mut database = 0u32;
+    if unsafe {
+        MsiOpenDatabaseW(
+            PCWSTR(wide_path.as_ptr()),
+            MSIDBOPEN_READONLY,
+            &mut database,
+        )
+    } != 0 {
+        return None;
+    }
+
+    let mut view = 0u32;
+    let open_result = unsafe {
+        MsiDatabaseOpenViewW(database, PCWSTR(query.as_ptr()), &mut view)
+    };
+    if open_result != 0 {
+        unsafe { MsiCloseHandle(database); }
+        return None;
+    }
+
+    let execute_result = unsafe { MsiViewExecute(view, 0u32) };
+    if execute_result != 0 {
+        unsafe {
+            MsiCloseHandle(view);
+            MsiCloseHandle(database);
+        }
+        return None;
+    }
+
+    let mut record = 0u32;
+    let result = if unsafe { MsiViewFetch(view, &mut record) } == 0 {
+        let mut buffer = vec![0u16; 256];
+        let mut length = buffer.len() as u32;
+        let read_result = unsafe {
+            MsiRecordGetStringW(
+                record,
+                1,
+                PWSTR(buffer.as_mut_ptr()),
+                Some(&mut length),
+            )
+        };
+        let value = if read_result == 0 {
+            let end = buffer.iter().position(|ch| *ch == 0).unwrap_or(buffer.len());
+            let version = String::from_utf16_lossy(&buffer[..end]);
+            if version.trim().is_empty() { None } else { Some(version) }
+        } else {
+            None
+        };
+        unsafe { MsiCloseHandle(record); }
+        value
+    } else {
+        None
+    };
+
+    unsafe {
+        MsiCloseHandle(view);
+        MsiCloseHandle(database);
+    }
+    result
+}
+
+#[cfg(all(test, windows))]
+mod file_version_tests {
+    use super::format_fixed_version;
+
+    #[test]
+    fn formats_pe_product_version_components() {
+        assert_eq!(format_fixed_version(0x0002_0005, 0x0001_0009), "2.5.1.9");
     }
 }
 
