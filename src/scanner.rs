@@ -65,10 +65,10 @@ pub fn scan_directory(
         let path_str = path.to_string_lossy().to_string();
         let added = added_record.lookup(&path_str, config);
         let metadata = entry.metadata().ok();
-        let version = added
-            .map(|rec| rec.version.clone())
-            .filter(|value| !value.trim().is_empty())
-            .or_else(|| crate::model::read_file_version(&path))
+        // Read the current file resource first so replacing/updating an EXE
+        // in-place cannot leave a stale version from its original import record.
+        let version = crate::model::read_file_version(&path)
+            .or_else(|| added.map(|rec| rec.version.clone()).filter(|value| !value.trim().is_empty()))
             .unwrap_or_default();
         let add_time = added
             .map(|rec| rec.add_time.clone())
@@ -151,10 +151,8 @@ pub fn scan_all(
         let path_str = path.to_string_lossy().to_string();
         let added = added_record.lookup(&path_str, config);
         let metadata = fs::metadata(path).ok();
-        let version = added
-            .map(|rec| rec.version.clone())
-            .filter(|value| !value.trim().is_empty())
-            .or_else(|| crate::model::read_file_version(path))
+        let version = crate::model::read_file_version(path)
+            .or_else(|| added.map(|rec| rec.version.clone()).filter(|value| !value.trim().is_empty()))
             .unwrap_or_default();
         let add_time = added
             .map(|rec| rec.add_time.clone())
