@@ -512,77 +512,176 @@ fn tool_card(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, tool: &Tool,
     });
 }
 
+// Column widths are remembered for the current application session.
+const LIST_MIN_WIDTHS: [f32; 7] = [48.0, 130.0, 88.0, 82.0, 90.0, 120.0, 310.0];
+const LIST_DEFAULT_WIDTHS: [f32; 7] = [54.0, 205.0, 112.0, 100.0, 100.0, 220.0, 322.0];
+
+fn list_cell(ui: &mut egui::Ui, row: egui::Rect, x: f32, width: f32,
+             id: impl std::hash::Hash, content: impl FnOnce(&mut egui::Ui)) {
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(x + 6.0, row.top() + 2.0),
+        egui::vec2((width - 12.0).max(1.0), (row.height() - 4.0).max(1.0)));
+    let clip = ui.clip_rect().intersect(rect);
+    let mut cell = ui.new_child(egui::UiBuilder::new()
+        .id_salt(id).max_rect(rect)
+        .layout(egui::Layout::left_to_right(egui::Align::Center)));
+    cell.set_clip_rect(clip);
+    content(&mut cell);
+}
+
 fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: ThemePalette) {
-    egui::Grid::new("tool_list_grid").striped(true).min_col_width(65.0).show(ui, |ui| {
-        ui.label("选择"); ui.strong("名称"); ui.strong("分类"); ui.strong("类型"); ui.strong("大小"); ui.strong("路径"); ui.strong("操作"); ui.end_row();
+    let id = egui::Id::new("tool_list_column_widths_v1");
+    let available = ui.available_width();
+    let mut widths = ctx.data(|d| d.get_temp::<[f32; 7]>(id)).unwrap_or_else(|| {
+        let mut w = LIST_DEFAULT_WIDTHS;
+        let total: f32 = w.iter().sum();
+        w[5] += (available - total).max(0.0);
+        w
+    });
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("拖动表头分隔线调整列宽").size(12.0).color(palette.text_secondary));
+        if ui.small_button("重置列宽").clicked() {
+            widths = LIST_DEFAULT_WIDTHS;
+            let total: f32 = widths.iter().sum();
+            widths[5] += (available - total).max(0.0);
+        }
+    });
+
+    egui::ScrollArea::horizontal().id_salt("tool_list_horizontal")
+        .auto_shrink([false, true]).show(ui, |ui| {
+        let total: f32 = widths.iter().sum();
+        ui.set_min_width(total.max(available));
+        let (header, _) = ui.allocate_exact_size(egui::vec2(total, 38.0), egui::Sense::hover());
+        ui.painter().rect_filled(header, 6.0, palette.tint);
+        let mut x = header.left();
+        let headers = ["选择", "名称", "分类", "类型", "大小", "路径", "操作"];
+        let mut updated = widths;
+        for (col, title) in headers.iter().enumerate() {
+            list_cell(ui, header, x, widths[col], ("header", col), |ui| {
+                ui.label(egui::RichText::new(*title).strong().color(palette.text));
+            });
+            x += widths[col];
+            let handle = egui::Rect::from_center_size(
+                egui::pos2(x - 3.0, header.center().y), egui::vec2(8.0, header.height()));
+            let response = ui.interact(handle, id.with(col), egui::Sense::drag())
+                .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+            let color = if response.hovered() || response.dragged() { palette.icon } else { palette.border };
+            ui.painter().line_segment([egui::pos2(x - 3.0, header.top() + 7.0),
+                egui::pos2(x - 3.0, header.bottom() - 7.0)], egui::Stroke::new(1.5, color));
+            if response.dragged() {
+                updated[col] = (widths[col] + response.drag_delta().x)
+                    .clamp(LIST_MIN_WIDTHS[col], 1600.0);
+                ctx.request_repaint();
+            }
+        }
         for i in 0..app.current_tools.len() {
             let tool = app.current_tools[i].clone();
             let mut selected = app.selected_tool_paths.contains(&tool.path);
-            if ui.checkbox(&mut selected, "").changed() {
-                if selected { app.selected_tool_paths.insert(tool.path.clone()); }
-                else { app.selected_tool_paths.remove(&tool.path); }
-            }
-            ui.horizontal(|ui| {
-                icon_tile(ui, if tool.type_category == "压缩包" { "archive" } else if tool.type_category == "快捷方式" { "link" } else { "grid" }, palette, 24.0);
-                ui.vertical(|ui| {
-                    ui.label(egui::RichText::new(&tool.name).strong());
-                    if !tool.note.is_empty() { ui.label(egui::RichText::new(&tool.note).color(palette.text_secondary).small()); }
+            let (row, _) = ui.allocate_exact_size(egui::vec2(total, 44.0), egui::Sense::hover());
+            let fill = if selected { palette.tint } else if i % 2 == 0 { palette.card } else { palette.content };
+            ui.painter().rect_filled(row, 4.0, fill);
+            let mut x = row.left();
+            for col in 0..widths.len() {
+                list_cell(ui, row, x, widths[col], (&tool.path, col), |ui| {
+                    match col {
+                        0 => {
+                            if ui.checkbox(&mut selected, "").changed() {
+                                if selected { app.selected_tool_paths.insert(tool.path.clone()); }
+                                else { app.selected_tool_paths.remove(&tool.path); }
+                            }
+                        }
+                        1 => {
+                            icon_tile(ui, if tool.type_category == "压缩包" { "archive" } else if tool.type_category == "快捷方式" { "link" } else { "grid" }, palette, 24.0);
+                            ui.vertical(|ui| {
+                                ui.add(egui::Label::new(egui::RichText::new(&tool.name).strong()).truncate())
+                                    .on_hover_text(&tool.name);
+                                if !tool.note.is_empty() {
+                                    ui.add(egui::Label::new(egui::RichText::new(&tool.note).color(palette.text_secondary).size(11.0)).truncate())
+                                        .on_hover_text(&tool.note);
+                                }
+                            });
+                        }
+                        2 | 3 | 4 | 5 => {
+                            let value = match col {
+                                2 => &tool.category, 3 => &tool.type_category, 4 => &tool.size, _ => &tool.path
+                            };
+                            ui.add(egui::Label::new(value).truncate()).on_hover_text(value);
+                        }
+                        _ => {
+                            let action = if tool.type_category == "压缩包" { "解压" } else { "运行" };
+                            if ui.button(action).clicked() { app.run_tool(&tool); }
+                            if ui.button("复制").clicked() { app.copy_path(&tool, ctx); }
+                            if ui.button("编辑").clicked() {
+                                app.edit_name_tool = Some(i);
+                                app.edit_name_value = tool.name.clone();
+                            }
+                            if ui.button("定位").clicked() {
+                                let _ = open::that(std::path::Path::new(&tool.path).parent().unwrap_or(std::path::Path::new(".")));
+                            }
+                            if ui.button("删除…").clicked() { app.pending_delete_tools = vec![tool.clone()]; }
+                        }
+                    }
                 });
-            });
-            ui.label(&tool.category);
-            ui.label(&tool.type_category);
-            ui.label(&tool.size);
-            ui.add(egui::Label::new(egui::RichText::new(&tool.path).small()).truncate());
-            ui.horizontal(|ui| {
-                if ui.small_button("运行").clicked() { app.run_tool(&tool); }
-                if ui.small_button("复制").clicked() { app.copy_path(&tool, ctx); }
-                if ui.small_button("编辑").clicked() {
-                    app.edit_name_tool = Some(i);
-                    app.edit_name_value = tool.name.clone();
-                }
-                if ui.small_button("定位").clicked() {
-                    let _ = open::that(std::path::Path::new(&tool.path).parent().unwrap_or(std::path::Path::new(".")));
-                }
-                if ui.small_button("删除…").clicked() {
-                    app.pending_delete_tools = vec![tool.clone()];
-                }
-            });
-            ui.end_row();
+                x += widths[col];
+            }
         }
+        widths = updated;
     });
+    ctx.data_mut(|d| d.insert_temp(id, widths));
 }
 
+// All dialogs are immediate native viewports, sharing the same App instance.
+// The embedded fallback is only used on backends without multi-window support.
+const DIALOG_WIDTH: f32 = 596.0;
+const DIALOG_HEIGHT: f32 = 476.0;
 
-// All in-app dialogs share one logical content size and a fixed footer.
-// egui points scale with the Windows display DPI.
-const DIALOG_WIDTH: f32 = 560.0;
-const DIALOG_HEIGHT: f32 = 440.0;
-const DIALOG_BODY_HEIGHT: f32 = 380.0;
-
-fn standard_dialog<'a>(
+fn standard_dialog(
     ctx: &egui::Context,
     title: &str,
     id: &'static str,
-    open: &'a mut bool,
-) -> egui::Window<'a> {
-    let p = theme_palette(ctx.style().visuals.dark_mode);
-    egui::Window::new(title.to_owned())
-        .id(egui::Id::new(id))
-        .open(open)
-        .collapsible(false)
-        .fixed_size(egui::vec2(DIALOG_WIDTH, DIALOG_HEIGHT))
-        .frame(egui::Frame::window(&ctx.style())
-            .fill(p.card)
-            .rounding(egui::Rounding::same(12.0))
-            .inner_margin(egui::Margin::same(18.0)))
+    open: &mut bool,
+    mut contents: impl FnMut(&mut egui::Ui),
+) {
+    let dark = ctx.style().visuals.dark_mode;
+    let p = theme_palette(dark);
+    let builder = egui::ViewportBuilder::default()
+        .with_title(title)
+        .with_inner_size([DIALOG_WIDTH, DIALOG_HEIGHT])
+        .with_min_inner_size([480.0, 340.0])
+        .with_resizable(true)
+        .with_taskbar(false);
+    ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(id), builder, |child, class| {
+        if class == egui::ViewportClass::Embedded {
+            egui::Window::new(title)
+                .id(egui::Id::new(id))
+                .open(open)
+                .collapsible(false)
+                .default_size([DIALOG_WIDTH - 36.0, DIALOG_HEIGHT - 36.0])
+                .min_size([444.0, 304.0])
+                .frame(egui::Frame::window(&child.style())
+                    .fill(p.card).rounding(egui::Rounding::same(12.0))
+                    .inner_margin(egui::Margin::same(18.0)))
+                .show(child, |ui| contents(ui));
+            return;
+        }
+        if child.input(|i| i.viewport().close_requested()) {
+            *open = false;
+            child.request_repaint_of(child.parent_viewport_id());
+            return;
+        }
+        apply_theme(child, dark);
+        egui::CentralPanel::default()
+            .frame(egui::Frame::default().fill(p.card).inner_margin(egui::Margin::same(18.0)))
+            .show(child, |ui| contents(ui));
+    });
 }
 
 fn dialog_body(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
-    ui.set_width(DIALOG_WIDTH);
+    let height = (ui.available_height() - 60.0).max(80.0);
     egui::ScrollArea::vertical()
         .id_salt("standard_dialog_body")
-        .max_height(DIALOG_BODY_HEIGHT)
-        .min_scrolled_height(DIALOG_BODY_HEIGHT)
+        .max_height(height)
+        .min_scrolled_height(height)
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -632,7 +731,7 @@ fn dialog_empty(ui: &mut egui::Ui, p: ThemePalette, icon: &str, title: &str, sub
 fn delete_confirmation_dialog(ctx: &egui::Context, app: &mut App) {
     let count = app.pending_delete_tools.len();
     let mut open = true;
-    standard_dialog(ctx, "确认删除工具文件", "delete_dialog_v2", &mut open).show(ctx, |ui| {
+    standard_dialog(ctx, "确认删除工具文件", "delete_dialog_v2", &mut open, |ui| {
         dialog_body(ui, |ui| {
             ui.colored_label(
                 egui::Color32::from_rgb(210, 105, 65),
@@ -671,7 +770,7 @@ fn welcome_dialog(ctx: &egui::Context, app: &mut App) {
     let p = theme_palette(ctx.style().visuals.dark_mode);
     let mut open = true;
     let mut close = false;
-    standard_dialog(ctx, "使用帮助", "help_dialog_v2", &mut open).show(ctx, |ui| {
+    standard_dialog(ctx, "使用帮助", "help_dialog_v2", &mut open, |ui| {
         dialog_body(ui, |ui| {
             dialog_heading(ui, p, "help", "快速开始", "了解如何整理和启动便携工具。");
             for (i, (title, detail)) in [
@@ -725,7 +824,7 @@ fn valid_category_name(name: &str) -> bool {
 fn category_settings_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
     let mut open = true;
     let mut close = false;
-    standard_dialog(ctx, "分类设置", "category_dialog_v2", &mut open).show(ctx, |ui| {
+    standard_dialog(ctx, "分类设置", "category_dialog_v2", &mut open, |ui| {
         dialog_body(ui, |ui| {
         ui.horizontal(|ui| {
             icon_tile(ui, "folder", p, 38.0);
@@ -852,7 +951,7 @@ fn tools_record_dialog(ctx: &egui::Context, app: &mut App) {
     let p = theme_palette(ctx.style().visuals.dark_mode);
     let mut open = true;
     let mut close = false;
-    standard_dialog(ctx, "工具使用记录", "records_dialog_v2", &mut open).show(ctx, |ui| {
+    standard_dialog(ctx, "工具使用记录", "records_dialog_v2", &mut open, |ui| {
         dialog_body(ui, |ui| {
         dialog_heading(ui, p, "clock", "工具使用记录", "查看启动次数与最近使用时间。");
         if let Some(warning) = app.tools_record.load_warning() {
@@ -889,7 +988,7 @@ fn archive_manager_dialog(ctx: &egui::Context, app: &mut App) {
     let p = theme_palette(ctx.style().visuals.dark_mode);
     let mut open = true;
     let mut close = false;
-    standard_dialog(ctx, "压缩包管理", "archives_dialog_v2", &mut open).show(ctx, |ui| {
+    standard_dialog(ctx, "压缩包管理", "archives_dialog_v2", &mut open, |ui| {
         dialog_body(ui, |ui| {
         dialog_heading(ui, p, "archive", "压缩包管理", "查看和解压当前工具列表中的压缩包。");
         ui.label("当前列表中的压缩包");
@@ -923,7 +1022,7 @@ fn auto_record_dialog(ctx: &egui::Context, app: &mut App) {
     let p = theme_palette(ctx.style().visuals.dark_mode);
     let mut open = true;
     let mut close = false;
-    standard_dialog(ctx, "自动记录设置", "auto_record_dialog_v2", &mut open).show(ctx, |ui| {
+    standard_dialog(ctx, "自动记录设置", "auto_record_dialog_v2", &mut open, |ui| {
         dialog_body(ui, |ui| {
         dialog_heading(ui, p, "sliders", "工具使用记录", "管理启动记录的保存设置。");
         ui.label("开启后，每次通过管理箱启动工具时，自动记录启动时间和累计使用次数。");
@@ -948,7 +1047,7 @@ fn auto_record_dialog(ctx: &egui::Context, app: &mut App) {
 fn edit_name_dialog(ctx: &egui::Context, app: &mut App, idx: usize) {
     let Some(tool) = app.current_tools.get(idx).cloned() else { app.edit_name_tool = None; return; };
     let mut open = true;
-    standard_dialog(ctx, "修改工具名称", "edit_name_dialog_v2", &mut open).show(ctx, |ui| {
+    standard_dialog(ctx, "修改工具名称", "edit_name_dialog_v2", &mut open, |ui| {
         dialog_body(ui, |ui| {
         ui.label("工具名称");
         ui.text_edit_singleline(&mut app.edit_name_value);
@@ -964,7 +1063,7 @@ fn edit_name_dialog(ctx: &egui::Context, app: &mut App, idx: usize) {
 fn edit_note_dialog(ctx: &egui::Context, app: &mut App, idx: usize) {
     let Some(tool) = app.current_tools.get(idx).cloned() else { app.edit_note_tool = None; return; };
     let mut open = true;
-    standard_dialog(ctx, "编辑备注", "edit_note_dialog_v2", &mut open).show(ctx, |ui| {
+    standard_dialog(ctx, "编辑备注", "edit_note_dialog_v2", &mut open, |ui| {
         dialog_body(ui, |ui| {
         ui.label("备注");
         ui.text_edit_singleline(&mut app.edit_note_value);
@@ -980,7 +1079,7 @@ fn edit_note_dialog(ctx: &egui::Context, app: &mut App, idx: usize) {
 fn import_files_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
     let mut open = true;
     let mut close = false;
-    standard_dialog(ctx, "导入工具", "import_dialog_v2", &mut open).show(ctx, |ui| {
+    standard_dialog(ctx, "导入工具", "import_dialog_v2", &mut open, |ui| {
         dialog_body(ui, |ui| {
         dialog_heading(ui, p, "folder", "添加本地软件", "先选择目标分类和导入方式，再选择文件。");
         ui.add_space(10.0);
