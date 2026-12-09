@@ -768,7 +768,11 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: The
                                     value,
                                     secondary_text,
                                     egui::Align::Center,
-                                );
+                                ).on_hover_text(if tool.version.is_empty() {
+                                    "文件没有可读取的版本资源"
+                                } else {
+                                    "从 EXE 文件版本资源或 MSI ProductVersion 读取"
+                                });
                             }
                             4 => {
                                 let value = if tool.add_time.is_empty() {
@@ -1311,7 +1315,8 @@ fn edit_note_dialog(ctx: &egui::Context, app: &mut App, idx: usize) {
         dialog_footer(ui, |ui| {
             if ui.button("取消").clicked() { app.edit_note_tool = None; }
             if primary_button(ui, "保存备注", p).clicked() {
-                match app.edit_note(&tool, &app.edit_note_value.clone()) {
+                let value = app.edit_note_value.clone();
+                match app.edit_note(&tool, &value) {
                     Ok(()) => app.edit_note_tool = None,
                     Err(error) => app.status_msg = error,
                 }
