@@ -650,7 +650,9 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: The
                     x,
                     widths[col],
                     ("python_table_header_v3", col),
-                    |cell| table_cell_text(cell, title, palette.text, egui::Align::Center),
+                    |cell| {
+                        table_cell_text(cell, title, palette.text, egui::Align::Center);
+                    },
                 );
                 x += widths[col];
 
