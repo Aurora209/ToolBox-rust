@@ -4,6 +4,7 @@
 mod config;
 mod model;
 mod scanner;
+mod duplicates;
 mod record;
 mod archive;
 mod runner;
@@ -99,6 +100,12 @@ pub struct App {
     pub show_auto_record_settings: bool,
     pub show_import_files: bool,
     pub show_welcome: bool,
+    pub show_duplicates: bool,
+    pub duplicate_report: Option<duplicates::ScanReport>,
+    pub duplicate_scan: Option<std::sync::mpsc::Receiver<duplicates::ScanReport>>,
+    pub duplicate_scan_error: Option<String>,
+    pub allow_duplicate_import: bool,
+    pub import_details: Vec<String>,
 
     // 右键菜单目标
     pub context_menu_tool: Option<usize>,
@@ -153,6 +160,12 @@ impl Default for App {
             show_auto_record_settings: false,
             show_import_files: false,
             show_welcome: true,
+            show_duplicates: false,
+            duplicate_report: None,
+            duplicate_scan: None,
+            duplicate_scan_error: None,
+            allow_duplicate_import: false,
+            import_details: Vec::new(),
             context_menu_tool: None,
             edit_name_tool: None,
             edit_name_value: String::new(),
@@ -283,8 +296,27 @@ impl App {
         Ok(())
     }
 
-    /// 拖放处理
+    pub fn start_duplicate_scan(&mut self) {
+        if self.duplicate_scan.is_some() { return; }
+        let root = self.storage_path.clone();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.duplicate_report = None;
+        self.duplicate_scan_error = None;
+        match std::thread::Builder::new().name("duplicate-scan".into()).spawn(move || {
+            let _ = sender.send(duplicates::scan(&root));
+        }) {
+            Ok(_) => self.duplicate_scan = Some(receiver),
+            Err(error) => self.duplicate_scan_error = Some(error.to_string()),
+        }
+    }
+
+    /// Drag-and-drop always uses the safe default; only explicit import can allow duplicates.
     pub fn handle_drop(&mut self, files: Vec<String>) {
+        self.import_tools(files, false);
+    }
+
+    pub fn import_tools(&mut self, files: Vec<String>, allow_duplicates: bool) {
+        self.import_details.clear();
         if self.showing_all || self.selected_category.is_none() {
             self.status_msg = "请先选择一个分类，再导入文件".into();
             return;
@@ -295,6 +327,7 @@ impl App {
             return;
         }
         let mut success = 0;
+        let mut skipped = Vec::new();
         let mut failures = Vec::new();
         for file in &files {
             let path = std::path::Path::new(file);
@@ -307,6 +340,19 @@ impl App {
                 if source.parent() == Some(target.as_path()) {
                     failures.push(format!("文件已在目标分类中：{}", file));
                     continue;
+                }
+            }
+            if !allow_duplicates {
+                match duplicates::find_existing(&self.storage_path, path) {
+                    Ok(Some(existing)) => {
+                        skipped.push(format!("重复文件，已跳过：{}；已存在：{}", file, existing.display()));
+                        continue;
+                    }
+                    Ok(None) => {},
+                    Err(error) => {
+                        failures.push(format!("重复检测未完成，未导入 {}：{}", file, error));
+                        continue;
+                    }
                 }
             }
             match scanner::move_file_to_category(
@@ -343,11 +389,12 @@ impl App {
             }
         }
         self.refresh_tools();
-        self.status_msg = if failures.is_empty() {
-            format!("导入成功：{} 个文件，已记录添加时间及可读取的版本", success)
-        } else {
-            format!("导入成功 {} 个，另有 {} 项需要处理。{}", success, failures.len(), failures[0])
-        };
+        self.status_msg = format!("导入成功 {} 个，重复跳过 {} 个，其他问题 {} 项", success, skipped.len(), failures.len());
+        if let Some(detail) = skipped.first().or_else(|| failures.first()) {
+            self.status_msg.push_str(&format!("。{}", detail));
+        }
+        self.import_details = skipped;
+        self.import_details.extend(failures);
     }
 
     /// 保存配置
@@ -370,6 +417,18 @@ impl eframe::App for App {
                 self.status_msg = "移动导入请使用导入文件按钮，避免误移动拖入的文件。".into();
             } else {
                 self.handle_drop(dropped);
+            }
+        }
+        if let Some(receiver) = &self.duplicate_scan {
+            match receiver.try_recv() {
+                Ok(report) => { self.duplicate_report = Some(report); self.duplicate_scan = None; },
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.duplicate_scan = None;
+                    self.duplicate_scan_error = Some("检测线程异常结束，请重新扫描。".into());
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(150));
+                }
             }
         }
         ui::main_panel(self, ctx);

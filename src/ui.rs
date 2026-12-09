@@ -99,6 +99,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             if nav_action(ui, "分类设置", "folder", false, palette).clicked() { app.show_category_settings = true; }
             if nav_action(ui, "工具记录", "clock", false, palette).clicked() { app.show_tools_record = true; }
             if nav_action(ui, "压缩包管理", "archive", false, palette).clicked() { app.show_archive_manager = true; }
+            if nav_action(ui, "重复文件检测", "link", false, palette).clicked() { app.show_duplicates = true; }
             if nav_action(ui, "自动记录设置", "sliders", false, palette).clicked() { app.show_auto_record_settings = true; }
             if nav_action(ui, "使用帮助", "help", false, palette).clicked() { app.show_welcome = true; }
         });
@@ -246,6 +247,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
     if app.show_category_settings { category_settings_dialog(ctx, app, palette); }
     if app.show_tools_record { tools_record_dialog(ctx, app); }
     if app.show_archive_manager { archive_manager_dialog(ctx, app); }
+    if app.show_duplicates { duplicates_dialog(ctx, app, palette); }
     if app.show_auto_record_settings { auto_record_dialog(ctx, app); }
     if app.show_import_files { import_files_dialog(ctx, app, palette); }
     if let Some(idx) = app.edit_name_tool { edit_name_dialog(ctx, app, idx); }
@@ -1390,6 +1392,63 @@ fn edit_version_dialog(ctx: &egui::Context, app: &mut App, idx: usize) {
     if !open { app.edit_version_tool = None; }
 }
 
+fn duplicates_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
+    let mut open = true;
+    let mut close = false;
+    standard_dialog(ctx, "重复文件检测", "duplicates_dialog_v1", &mut open, |ui| {
+        dialog_body(ui, |ui| {
+            dialog_heading(ui, p, "link", "重复文件检测", "扫描整个 Storage，按大小和完整字节内容识别重复文件。");
+            ui.label("只读检测，不会自动删除或移动文件。");
+            ui.label(egui::RichText::new(format!("范围：{}", app.storage_path.display())).color(p.text_secondary));
+            if app.duplicate_scan.is_some() {
+                ui.horizontal(|ui| { ui.spinner(); ui.label("正在检测，请稍候…"); });
+            } else if primary_button(ui, "扫描整个工具库", p).clicked() {
+                app.start_duplicate_scan();
+                ctx.request_repaint();
+            }
+            if let Some(error) = &app.duplicate_scan_error {
+                ui.colored_label(ui.visuals().warn_fg_color, error);
+            }
+            if let Some(report) = &app.duplicate_report {
+                ui.separator();
+                let repeated: usize = report.groups.iter().map(|g| g.paths.len() - 1).sum();
+                ui.strong(format!("已枚举 {} 个文件 · 重复 {} 组 · 多余副本 {} 个", report.scanned, report.groups.len(), repeated));
+                ui.label(egui::RichText::new("结果为扫描时快照；文件发生变动后请重新扫描。").size(11.0).color(p.text_secondary));
+                if !report.errors.is_empty() {
+                    ui.colored_label(ui.visuals().warn_fg_color, format!("检测不完整：{} 项无法核验", report.errors.len()));
+                    egui::CollapsingHeader::new("查看检测异常").show(ui, |ui| {
+                        for error in &report.errors { ui.label(error); }
+                    });
+                } else if report.groups.is_empty() {
+                    dialog_empty(ui, p, "link", "未发现完全重复的文件", "同名但内容不同的文件不会被判定为重复。");
+                }
+                for (i, group) in report.groups.iter().enumerate() {
+                    ui.push_id(i, |ui| {
+                        egui::Frame::group(ui.style()).fill(p.content).inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.strong(format!("第 {} 组 · {} 个文件 · {}", i+1, group.paths.len(), crate::model::format_size(group.size)));
+                            for path in &group.paths {
+                                ui.separator();
+                                ui.label(path.to_string_lossy().as_ref());
+                                ui.horizontal(|ui| {
+                                    if ui.small_button("复制路径").clicked() { ui.ctx().copy_text(path.to_string_lossy().into_owned()); }
+                                    if ui.small_button("打开所在目录").clicked() {
+                                        if let Some(parent) = path.parent() {
+                                            if let Err(error) = open::that(parent) { app.status_msg = error.to_string(); }
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                    });
+                }
+            }
+        });
+        dialog_footer(ui, |ui| { if dialog_done(ui) { close = true; } });
+    });
+    app.show_duplicates = open && !close;
+}
+
 fn import_files_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
     let mut open = true;
     let mut close = false;
@@ -1443,10 +1502,18 @@ fn import_files_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
                 ui.colored_label(ui.visuals().warn_fg_color,"移动成功后，原位置的文件将不再保留。");
             }
             ui.add_space(8.0);
+            ui.checkbox(&mut app.allow_duplicate_import, "本次允许导入重复内容");
+            ui.label(egui::RichText::new("默认检测整个工具库，跳过完全相同的文件；跳过时不会移动源文件。").size(12.0).color(p.text_secondary));
             if ui.add_enabled_ui(destination.is_some(),|ui| primary_button(ui,"选择文件",p)).inner.clicked() {
                 if let Some(files) = rfd::FileDialog::new().set_title("选择要导入的工具").pick_files() {
-                    app.handle_drop(files.into_iter().map(|path| path.to_string_lossy().to_string()).collect());
+                    let allow = std::mem::take(&mut app.allow_duplicate_import);
+                    app.import_tools(files.into_iter().map(|path| path.to_string_lossy().to_string()).collect(), allow);
                 }
+            }
+            if !app.import_details.is_empty() {
+                egui::CollapsingHeader::new("查看跳过及失败详情").show(ui, |ui| {
+                    for detail in &app.import_details { ui.label(detail); }
+                });
             }
         }
         ui.add_space(8.0);
@@ -1455,6 +1522,7 @@ fn import_files_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
         dialog_footer(ui, |ui| { if dialog_done(ui) { close = true; } });
     });
     app.show_import_files = open && !close;
+    if !app.show_import_files { app.allow_duplicate_import = false; }
 }
 
 #[cfg(test)]
