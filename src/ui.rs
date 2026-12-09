@@ -588,14 +588,14 @@ fn table_cell_text(
     text: &str,
     color: egui::Color32,
     align: egui::Align,
-) {
+) -> egui::Response {
     let width = ui.available_width();
     ui.add_sized(
         [width, 30.0],
         egui::Label::new(egui::RichText::new(text).color(color))
             .halign(align)
             .truncate(),
-    );
+    )
 }
 
 fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: ThemePalette) {
@@ -790,17 +790,19 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: The
                                 egui::Align::Center,
                             ),
                             _ => {
-                                let value = if tool.note.is_empty() {
-                                    "—"
-                                } else {
-                                    tool.note.as_str()
-                                };
-                                table_cell_text(
+                                let empty = tool.note.trim().is_empty();
+                                let value = if empty { "添加备注…" } else { tool.note.as_str() };
+                                let color = if empty && !selected { palette.icon } else { secondary_text };
+                                let response = table_cell_text(
                                     cell,
                                     value,
-                                    secondary_text,
+                                    color,
                                     egui::Align::Min,
-                                );
+                                ).on_hover_text(if empty { "点击添加备注" } else { "点击编辑备注" });
+                                if response.clicked() {
+                                    app.edit_note_tool = Some(i);
+                                    app.edit_note_value = tool.note.clone();
+                                }
                             }
                         },
                     );
@@ -1291,15 +1293,29 @@ fn edit_name_dialog(ctx: &egui::Context, app: &mut App, idx: usize) {
 
 fn edit_note_dialog(ctx: &egui::Context, app: &mut App, idx: usize) {
     let Some(tool) = app.current_tools.get(idx).cloned() else { app.edit_note_tool = None; return; };
+    let p = theme_palette(ctx.style().visuals.dark_mode);
     let mut open = true;
     standard_dialog(ctx, "编辑备注", "edit_note_dialog_v2", &mut open, |ui| {
         dialog_body(ui, |ui| {
-        ui.label("备注");
-        ui.text_edit_singleline(&mut app.edit_note_value);
+            dialog_heading(ui, p, "sliders", "工具备注", &format!("为「{}」添加或修改备注。", tool.name));
+            ui.label(egui::RichText::new("备注内容").strong().color(p.text));
+            ui.add_sized(
+                [ui.available_width(), 150.0],
+                egui::TextEdit::multiline(&mut app.edit_note_value)
+                    .desired_rows(5)
+                    .hint_text("例如：用途、启动参数、注意事项或常用账号说明"),
+            );
+            ui.label(egui::RichText::new("备注保存在 ToolBox.ini，不会修改原始软件文件。")
+                .size(11.0).color(p.text_secondary));
         });
         dialog_footer(ui, |ui| {
-            if ui.button("保存").clicked() { let value = app.edit_note_value.clone(); app.edit_note(&tool, &value); app.edit_note_tool = None; }
             if ui.button("取消").clicked() { app.edit_note_tool = None; }
+            if primary_button(ui, "保存备注", p).clicked() {
+                match app.edit_note(&tool, &app.edit_note_value.clone()) {
+                    Ok(()) => app.edit_note_tool = None,
+                    Err(error) => app.status_msg = error,
+                }
+            }
         });
     });
     if !open { app.edit_note_tool = None; }
