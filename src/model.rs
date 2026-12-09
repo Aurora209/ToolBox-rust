@@ -171,14 +171,14 @@ fn read_msi_product_version(path: &Path) -> Option<String> {
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::System::ApplicationInstallationAndServicing::{
         MsiCloseHandle, MsiDatabaseOpenViewW, MsiOpenDatabaseW, MsiRecordGetStringW,
-        MsiViewExecute, MsiViewFetch, MSIDBOPEN_READONLY,
+        MsiViewExecute, MsiViewFetch, MSIHANDLE, MSIDBOPEN_READONLY,
     };
 
     let wide_path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let query: Vec<u16> = r#"SELECT `Value` FROM `Property` WHERE `Property`='ProductVersion'"#
         .encode_utf16().chain(Some(0)).collect();
 
-    let mut database = 0u32;
+    let mut database = MSIHANDLE::default();
     if unsafe {
         MsiOpenDatabaseW(
             PCWSTR(wide_path.as_ptr()),
@@ -189,7 +189,7 @@ fn read_msi_product_version(path: &Path) -> Option<String> {
         return None;
     }
 
-    let mut view = 0u32;
+    let mut view = MSIHANDLE::default();
     let open_result = unsafe {
         MsiDatabaseOpenViewW(database, PCWSTR(query.as_ptr()), &mut view)
     };
@@ -198,7 +198,7 @@ fn read_msi_product_version(path: &Path) -> Option<String> {
         return None;
     }
 
-    let execute_result = unsafe { MsiViewExecute(view, 0u32) };
+    let execute_result = unsafe { MsiViewExecute(view, MSIHANDLE(0)) };
     if execute_result != 0 {
         unsafe {
             MsiCloseHandle(view);
@@ -207,7 +207,7 @@ fn read_msi_product_version(path: &Path) -> Option<String> {
         return None;
     }
 
-    let mut record = 0u32;
+    let mut record = MSIHANDLE::default();
     let result = if unsafe { MsiViewFetch(view, &mut record) } == 0 {
         let mut buffer = vec![0u16; 256];
         let mut length = buffer.len() as u32;
