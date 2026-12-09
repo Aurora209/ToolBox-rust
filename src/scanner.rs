@@ -1,12 +1,29 @@
 use std::path::Path;
 use std::fs;
-use crate::model::Tool;
+use crate::model::{Tool, VersionSource};
 use crate::config::Config;
 use crate::record::AddedRecord;
 
 /// 支持的文件扩展名
 fn supported_exts() -> Vec<String> {
     crate::model::SUPPORTED_EXTS.iter().map(|s| s.to_string()).collect()
+}
+
+fn choose_version(
+    embedded: Option<String>,
+    manual: Option<String>,
+    historical: Option<String>,
+) -> (String, VersionSource) {
+    for (value, source) in [
+        (embedded, VersionSource::Embedded),
+        (manual, VersionSource::Manual),
+        (historical, VersionSource::Historical),
+    ] {
+        if let Some(value) = value.filter(|v| !v.trim().is_empty()) {
+            return (value, source);
+        }
+    }
+    (String::new(), VersionSource::Unknown)
 }
 
 /// 扫描目录中的工具文件（非递归）
@@ -67,9 +84,11 @@ pub fn scan_directory(
         let metadata = entry.metadata().ok();
         // Read the current file resource first so replacing/updating an EXE
         // in-place cannot leave a stale version from its original import record.
-        let version = crate::model::read_file_version(&path)
-            .or_else(|| added.map(|rec| rec.version.clone()).filter(|value| !value.trim().is_empty()))
-            .unwrap_or_default();
+        let (version, version_source) = choose_version(
+            crate::model::read_file_version(&path),
+            config.get_manual_version(&path_str),
+            added.map(|rec| rec.version.clone()),
+        );
         let add_time = added
             .map(|rec| rec.add_time.clone())
             .filter(|value| !value.trim().is_empty())
@@ -92,6 +111,7 @@ pub fn scan_directory(
             category: category_name.to_string(),
             note,
             version,
+            version_source,
             add_time,
         });
     }
@@ -151,9 +171,11 @@ pub fn scan_all(
         let path_str = path.to_string_lossy().to_string();
         let added = added_record.lookup(&path_str, config);
         let metadata = fs::metadata(path).ok();
-        let version = crate::model::read_file_version(path)
-            .or_else(|| added.map(|rec| rec.version.clone()).filter(|value| !value.trim().is_empty()))
-            .unwrap_or_default();
+        let (version, version_source) = choose_version(
+            crate::model::read_file_version(path),
+            config.get_manual_version(&path_str),
+            added.map(|rec| rec.version.clone()),
+        );
         let add_time = added
             .map(|rec| rec.add_time.clone())
             .filter(|value| !value.trim().is_empty())
@@ -176,6 +198,7 @@ pub fn scan_all(
             category: category.to_string(),
             note,
             version,
+            version_source,
             add_time,
         });
     }
@@ -298,4 +321,19 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), Box<dyn std::error::
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod manual_version_tests {
+    use super::*;
+    #[test]
+    fn version_priority_and_sources() {
+        let live = Some("3.0".to_string());
+        let manual = Some("2.0".to_string());
+        let old = Some("1.0".to_string());
+        assert_eq!(choose_version(live, manual.clone(), old.clone()), ("3.0".into(), VersionSource::Embedded));
+        assert_eq!(choose_version(None, manual, old.clone()), ("2.0".into(), VersionSource::Manual));
+        assert_eq!(choose_version(None, None, old), ("1.0".into(), VersionSource::Historical));
+        assert_eq!(choose_version(None, Some(" ".into()), None), (String::new(), VersionSource::Unknown));
+    }
 }

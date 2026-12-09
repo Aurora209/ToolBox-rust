@@ -447,7 +447,7 @@ mod added_record_tests {
 /// 修改工具名称
 pub fn rename_tool(app: &mut crate::App, tool_path: &str, new_name: &str) {
     if new_name.is_empty() {
-        app.config.remove_tool_info(tool_path);
+        app.config.remove_tool_name(tool_path);
     } else {
         app.config.set_tool_name(tool_path, new_name);
     }

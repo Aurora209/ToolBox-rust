@@ -250,6 +250,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
     if app.show_import_files { import_files_dialog(ctx, app, palette); }
     if let Some(idx) = app.edit_name_tool { edit_name_dialog(ctx, app, idx); }
     if let Some(idx) = app.edit_note_tool { edit_note_dialog(ctx, app, idx); }
+    if let Some(idx) = app.edit_version_tool { edit_version_dialog(ctx, app, idx); }
     if !app.pending_delete_tools.is_empty() { delete_confirmation_dialog(ctx, app); }
 }
 
@@ -526,6 +527,11 @@ fn tool_card(
                         app.edit_name_value = tool.name.clone();
                         app.context_menu_tool = None;
                     }
+                    if tool.version_source != crate::model::VersionSource::Embedded
+                        && ui.small_button("版本").clicked() {
+                        app.begin_version_edit(idx, tool);
+                        app.context_menu_tool = None;
+                    }
                     if ui.small_button("备注").clicked() {
                         app.edit_note_tool = Some(idx);
                         app.edit_note_value = tool.note.clone();
@@ -766,21 +772,30 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: The
                                 );
                             }
                             3 => {
-                                let value = if tool.version.is_empty() {
-                                    "—"
+                                use crate::model::VersionSource;
+                                let editable = tool.version_source != VersionSource::Embedded;
+                                let value = if tool.version.is_empty() { "添加版本…" } else { tool.version.as_str() };
+                                let color = if editable && !selected { palette.icon } else { secondary_text };
+                                if editable {
+                                    let response = cell.add_sized(
+                                        [cell.available_width(), 30.0],
+                                        egui::Label::new(egui::RichText::new(value).color(color))
+                                            .halign(egui::Align::Center)
+                                            .truncate()
+                                            .sense(egui::Sense::click()),
+                                    ).on_hover_cursor(egui::CursorIcon::PointingHand)
+                                     .on_hover_text(match tool.version_source {
+                                         VersionSource::Manual => "手动填写的版本 · 点击修改",
+                                         VersionSource::Historical => "历史记录中的版本，未从当前文件验证 · 点击填写",
+                                         _ => "无法自动识别版本 · 点击手动添加",
+                                     });
+                                    if response.clicked() {
+                                        app.begin_version_edit(i, &tool);
+                                    }
                                 } else {
-                                    tool.version.as_str()
-                                };
-                                table_cell_text(
-                                    cell,
-                                    value,
-                                    secondary_text,
-                                    egui::Align::Center,
-                                ).on_hover_text(if tool.version.is_empty() {
-                                    "文件没有可读取的版本资源"
-                                } else {
-                                    "从 EXE 文件版本资源或 MSI ProductVersion 读取"
-                                });
+                                    table_cell_text(cell, value, color, egui::Align::Center)
+                                        .on_hover_text("自动读取自当前文件的版本资源");
+                                }
                             }
                             4 => {
                                 let value = if tool.add_time.is_empty() {
@@ -855,6 +870,11 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: The
                     if menu.button("修改名称").clicked() {
                         app.edit_name_tool = Some(i);
                         app.edit_name_value = tool.name.clone();
+                        menu.close_menu();
+                    }
+                    if tool.version_source != crate::model::VersionSource::Embedded
+                        && menu.button("编辑版本号").clicked() {
+                        app.begin_version_edit(i, &tool);
                         menu.close_menu();
                     }
                     if menu.button("编辑备注").clicked() {
@@ -1334,6 +1354,40 @@ fn edit_note_dialog(ctx: &egui::Context, app: &mut App, idx: usize) {
         });
     });
     if !open { app.edit_note_tool = None; }
+}
+
+fn edit_version_dialog(ctx: &egui::Context, app: &mut App, idx: usize) {
+    let Some(tool) = app.current_tools.get(idx).cloned() else {
+        app.edit_version_tool = None;
+        return;
+    };
+    let p = theme_palette(ctx.style().visuals.dark_mode);
+    let mut open = true;
+    standard_dialog(ctx, "编辑版本号", "edit_version_dialog_v1", &mut open, |ui| {
+        dialog_body(ui, |ui| {
+            dialog_heading(ui, p, "sliders", "手动版本号", &format!("为「{}」填写版本。", tool.name));
+            ui.label(egui::RichText::new("版本号").strong().color(p.text));
+            ui.add_sized([ui.available_width(), 34.0],
+                egui::TextEdit::singleline(&mut app.edit_version_value)
+                    .hint_text("例如：1.2.3 / 2026.12 / v5.0 Beta"));
+            ui.label("仅作为管理箱中的版本信息，不修改原文件。");
+            ui.label("留空保存可清除手动版本；如有历史版本记录，将恢复显示历史值。");
+            if let Some(error) = &app.edit_version_error {
+                ui.colored_label(ui.visuals().warn_fg_color, error);
+            }
+        });
+        dialog_footer(ui, |ui| {
+            if ui.button("取消").clicked() { app.edit_version_tool = None; }
+            if primary_button(ui, "保存版本", p).clicked() {
+                let value = app.edit_version_value.clone();
+                match app.edit_version(&tool, &value) {
+                    Ok(()) => app.edit_version_tool = None,
+                    Err(error) => app.edit_version_error = Some(error),
+                }
+            }
+        });
+    });
+    if !open { app.edit_version_tool = None; }
 }
 
 fn import_files_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {

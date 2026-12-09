@@ -108,6 +108,9 @@ pub struct App {
     pub edit_name_value: String,
     pub edit_note_tool: Option<usize>,
     pub edit_note_value: String,
+    pub edit_version_tool: Option<usize>,
+    pub edit_version_value: String,
+    pub edit_version_error: Option<String>,
 }
 
 impl Default for App {
@@ -155,6 +158,9 @@ impl Default for App {
             edit_name_value: String::new(),
             edit_note_tool: None,
             edit_note_value: String::new(),
+            edit_version_tool: None,
+            edit_version_value: String::new(),
+            edit_version_error: None,
         };
 
         app.refresh_tools();
@@ -177,6 +183,8 @@ impl App {
         // Indices belong to the previous visible list; never edit a different item after a refresh.
         self.edit_name_tool = None;
         self.edit_note_tool = None;
+        self.edit_version_tool = None;
+        self.edit_version_error = None;
         self.context_menu_tool = None;
         let dir = self.current_scan_dir();
         self.current_category_name = if self.showing_all {
@@ -239,6 +247,39 @@ impl App {
             .map_err(|error| format!("备注保存失败：{}", error))?;
         self.refresh_tools();
         self.status_msg = "备注已保存".into();
+        Ok(())
+    }
+
+    pub fn begin_version_edit(&mut self, idx: usize, tool: &Tool) {
+        if tool.version_source == model::VersionSource::Embedded {
+            return;
+        }
+        self.edit_version_tool = Some(idx);
+        self.edit_version_value = self.config.get_manual_version(&tool.path)
+            .unwrap_or_else(|| tool.version.clone());
+        self.edit_version_error = None;
+    }
+
+    pub fn edit_version(&mut self, tool: &Tool, value: &str) -> Result<(), String> {
+        let value = value.trim();
+        if value.chars().count() > 100 || value.chars().any(char::is_control) {
+            return Err("版本号最多 100 个字符，不能包含换行或控制字符。".into());
+        }
+        let path = std::path::Path::new(&tool.path);
+        if !path.is_file() {
+            return Err("文件已不存在，请刷新工具列表。".into());
+        }
+        if model::read_file_version(path).is_some() {
+            return Err("文件已有可读取的版本资源，请刷新列表查看。".into());
+        }
+        let previous = self.config.get_manual_version(&tool.path);
+        self.config.set_manual_version(&tool.path, value);
+        if let Err(error) = self.config.save() {
+            self.config.set_manual_version(&tool.path, previous.as_deref().unwrap_or(""));
+            return Err(format!("版本号保存失败：{}", error));
+        }
+        self.refresh_tools();
+        self.status_msg = if value.is_empty() { "已清除手动版本".into() } else { "手动版本已保存".into() };
         Ok(())
     }
 

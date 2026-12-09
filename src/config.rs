@@ -153,6 +153,37 @@ impl Config {
             })
     }
 
+    /// 手动版本与名称、备注分开保存。使用相对应用目录的键，便于整体迁移。
+    fn manual_version_key(&self, tool_path: &str) -> String {
+        let path = Path::new(tool_path);
+        let relative = self.path.parent()
+            .and_then(|parent| path.strip_prefix(parent).ok())
+            .unwrap_or(path);
+        // Encode the normalized path as hex to avoid INI key delimiter/escape issues.
+        let normalized = relative.to_string_lossy().replace('/', "\\");
+        normalized.to_ascii_lowercase().as_bytes().iter()
+            .map(|b| format!("{:02x}", b)).collect::<Vec<_>>().join("")
+    }
+
+    pub fn get_manual_version(&self, tool_path: &str) -> Option<String> {
+        let key = self.manual_version_key(tool_path);
+        self.ini.section(Some("ManualVersions"))
+            .and_then(|section| section.get(&key))
+            .map(str::to_owned)
+            .filter(|value| !value.trim().is_empty())
+    }
+
+    pub fn set_manual_version(&mut self, tool_path: &str, version: &str) {
+        let key = self.manual_version_key(tool_path);
+        if version.trim().is_empty() {
+            if let Some(section) = self.ini.section_mut(Some("ManualVersions")) {
+                section.remove(&key);
+            }
+        } else {
+            self.set("ManualVersions", &key, version.trim());
+        }
+    }
+
     /// 记录工具添加信息
     pub fn record_tool_added(&mut self, key: &str, value: &str) {
         self.set("ToolAddedRecord", key, value);
@@ -175,9 +206,17 @@ impl Config {
 
     /// 删除 ToolInfo 记录
     pub fn remove_tool_info(&mut self, tool_path: &str) {
+        self.set_manual_version(tool_path, "");
         if let Some(section) = self.ini.section_mut(Some("ToolInfo")) {
             section.remove(&format!("{}_name", tool_path));
             section.remove(&format!("{}_note", tool_path));
+        }
+    }
+
+    /// 清空自定义名称时不删除其他元数据。
+    pub fn remove_tool_name(&mut self, tool_path: &str) {
+        if let Some(section) = self.ini.section_mut(Some("ToolInfo")) {
+            section.remove(&format!("{}_name", tool_path));
         }
     }
 
@@ -263,6 +302,31 @@ pub fn app_dir() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_versions_persist_and_remain_independent() {
+        let dir = std::env::temp_dir().join(format!("toolbox-version-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Storage").join("sample.zip");
+        let path = path.to_string_lossy();
+        let mut config = Config::load(&dir);
+        config.set_tool_name(&path, "自定义名称");
+        config.set_tool_note(&path, "备注");
+        config.set_manual_version(&path, "v2.5 Beta");
+        config.save().unwrap();
+        let mut loaded = Config::load(&dir);
+        assert_eq!(loaded.get_manual_version(&path).as_deref(), Some("v2.5 Beta"));
+        loaded.remove_tool_name(&path);
+        assert_eq!(loaded.get_manual_version(&path).as_deref(), Some("v2.5 Beta"));
+        assert_eq!(loaded.get_tool_note(&path).as_deref(), Some("备注"));
+        loaded.set_manual_version(&path, "");
+        assert_eq!(loaded.get_manual_version(&path), None);
+        assert_eq!(loaded.get_tool_note(&path).as_deref(), Some("备注"));
+        loaded.save().unwrap();
+        assert_eq!(Config::load(&dir).get_manual_version(&path), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn note_storage_round_trips_multiline_and_legacy_plain_text() {

@@ -14,6 +14,15 @@ pub enum DragAction {
     Move,
 }
 
+/// 版本来源：自动读取优先，手动填写其次，旧记录仅作历史参考。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VersionSource {
+    Embedded,
+    Manual,
+    Historical,
+    Unknown,
+}
+
 /// 工具模型
 #[derive(Debug, Clone)]
 pub struct Tool {
@@ -25,6 +34,7 @@ pub struct Tool {
     pub category: String,
     pub note: String,
     pub version: String,
+    pub version_source: VersionSource,
     pub add_time: String,
 }
 
