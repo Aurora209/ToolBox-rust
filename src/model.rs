@@ -175,7 +175,7 @@ fn read_msi_product_version(path: &Path) -> Option<String> {
     };
 
     let wide_path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    let query: Vec<u16> = "SELECT \`Value\` FROM \`Property\` WHERE \`Property\`='ProductVersion'"
+    let query: Vec<u16> = r#"SELECT `Value` FROM `Property` WHERE `Property`='ProductVersion'"#
         .encode_utf16().chain(Some(0)).collect();
 
     let mut database = 0u32;
