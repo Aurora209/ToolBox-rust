@@ -106,9 +106,11 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
     egui::CentralPanel::default()
         .frame(egui::Frame::default().fill(palette.content).inner_margin(egui::Margin::same(18.0)))
         .show(ctx, |ui| {
+            let total = app.current_tools.len();
+            let category_title = if app.showing_all { "所有工具" } else { app.current_category_name.as_str() };
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.label(egui::RichText::new(if app.showing_all { "所有工具" } else { app.current_category_name.as_str() }).size(24.0).strong().color(palette.text));
+                    ui.label(egui::RichText::new(format!("{}（{}）", category_title, total)).size(24.0).strong().color(palette.text));
                     ui.label(egui::RichText::new("管理你的软件收藏，快速启动并整理常用工具").color(palette.text_secondary));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -154,13 +156,26 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                             }
                         }
                     });
-                ui.separator();
-                ui.selectable_value(&mut app.display_mode, DisplayMode::Grid, "卡片");
-                ui.selectable_value(&mut app.display_mode, DisplayMode::List, "列表");
             });
+            ui.add_space(8.0);
+
+            let icon_size_id = egui::Id::new("tool_icon_size_v1");
+            let mut icon_size = ctx.data(|d| d.get_temp::<f32>(icon_size_id)).unwrap_or(72.0);
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("显示模式").color(palette.text_secondary));
+                ui.radio_value(&mut app.display_mode, DisplayMode::Grid, "图标模式");
+                ui.radio_value(&mut app.display_mode, DisplayMode::List, "列表模式");
+                if app.display_mode == DisplayMode::Grid {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(egui::RichText::new("图标大小").color(palette.text_secondary));
+                        ui.add(egui::Slider::new(&mut icon_size, 44.0..=112.0).show_value(false).step_by(4.0));
+                    });
+                }
+            });
+            ctx.data_mut(|d| d.insert_temp(icon_size_id, icon_size));
             ui.add_space(12.0);
 
-            let total = app.current_tools.len();
+
             let archives = app.current_tools.iter().filter(|t| t.type_category == "压缩包").count();
             let shortcuts = app.current_tools.iter().filter(|t| t.ext.eq_ignore_ascii_case(".lnk")).count();
             let records: u64 = app.tools_record.records.values().map(|r| u64::from(r.usage_count)).sum();
@@ -216,7 +231,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             } else {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     match app.display_mode {
-                        DisplayMode::Grid => grid_view(ui, app, ctx, palette),
+                        DisplayMode::Grid => grid_view(ui, app, ctx, palette, icon_size),
                         DisplayMode::List => list_view(ui, app, ctx, palette),
                     }
                 });
@@ -431,85 +446,250 @@ fn metric_card(ui: &mut egui::Ui, title: &str, value: &str, hint: &str, icon: &s
         });
 }
 
-fn grid_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: ThemePalette) {
+fn grid_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: ThemePalette, icon_size: f32) {
     let width = ui.available_width();
-    let gap = ui.spacing().item_spacing.x;
-    let cols = (((width + gap) / (225.0 + gap)).floor() as usize).max(1);
-    let card_width = ((width - gap * (cols.saturating_sub(1) as f32)) / cols as f32 - 26.0).max(150.0);
+    let gap = 12.0;
+    let tile_width = (icon_size + 44.0).max(116.0);
+    let cols = (((width + gap) / (tile_width + gap)).floor() as usize).max(1);
     let mut i = 0;
     while i < app.current_tools.len() {
         ui.horizontal(|ui| {
             for _ in 0..cols {
                 if i >= app.current_tools.len() { break; }
                 let tool = app.current_tools[i].clone();
-                ui.push_id(&tool.path, |ui| { tool_card(ui, app, ctx, &tool, i, palette, card_width); });
+                ui.push_id(&tool.path, |ui| {
+                    tool_card(ui, app, ctx, &tool, i, palette, icon_size, tile_width);
+                });
                 i += 1;
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(10.0);
     }
 }
 
-fn tool_card(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, tool: &Tool, idx: usize, palette: ThemePalette, card_width: f32) {
+fn tool_card(
+    ui: &mut egui::Ui,
+    app: &mut App,
+    ctx: &egui::Context,
+    tool: &Tool,
+    idx: usize,
+    palette: ThemePalette,
+    icon_size: f32,
+    tile_width: f32,
+) {
     egui::Frame::group(ui.style())
         .fill(palette.card)
-        .rounding(egui::Rounding::same(12.0))
+        .rounding(egui::Rounding::same(10.0))
         .stroke(egui::Stroke::new(1.0, palette.border))
-        .inner_margin(egui::Margin::same(12.0))
+        .inner_margin(egui::Margin::same(9.0))
         .show(ui, |ui| {
-        ui.set_width(card_width);
-        ui.set_min_height(112.0);
-        ui.horizontal(|ui| {
-            let mut selected = app.selected_tool_paths.contains(&tool.path);
-            if ui.checkbox(&mut selected, "").changed() {
-                if selected { app.selected_tool_paths.insert(tool.path.clone()); }
-                else { app.selected_tool_paths.remove(&tool.path); }
+            ui.set_width(tile_width);
+            ui.set_min_height(icon_size + 62.0);
+            ui.horizontal(|ui| {
+                let mut selected = app.selected_tool_paths.contains(&tool.path);
+                if ui.checkbox(&mut selected, "").changed() {
+                    if selected { app.selected_tool_paths.insert(tool.path.clone()); }
+                    else { app.selected_tool_paths.remove(&tool.path); }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("⋯").clicked() {
+                        app.context_menu_tool = if app.context_menu_tool == Some(idx) { None } else { Some(idx) };
+                    }
+                });
+            });
+            ui.vertical_centered(|ui| {
+                icon_tile(
+                    ui,
+                    if tool.type_category == "压缩包" { "archive" }
+                    else if tool.type_category == "快捷方式" { "link" }
+                    else if tool.type_category == "文档" { "folder" }
+                    else { "grid" },
+                    palette,
+                    icon_size,
+                );
+                ui.add_space(5.0);
+                ui.add(egui::Label::new(egui::RichText::new(&tool.name).strong().color(palette.text)).truncate())
+                    .on_hover_text(&tool.name);
+                ui.label(egui::RichText::new(&tool.type_category).size(11.0).color(palette.text_secondary));
+            });
+            if app.context_menu_tool == Some(idx) {
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    if ui.small_button("运行").clicked() { app.run_tool(tool); }
+                    if ui.small_button("复制路径").clicked() { app.copy_path(tool, ctx); }
+                    if ui.small_button("改名称").clicked() {
+                        app.edit_name_tool = Some(idx);
+                        app.edit_name_value = tool.name.clone();
+                        app.context_menu_tool = None;
+                    }
+                    if ui.small_button("备注").clicked() {
+                        app.edit_note_tool = Some(idx);
+                        app.edit_note_value = tool.note.clone();
+                        app.context_menu_tool = None;
+                    }
+                    if ui.small_button("定位").clicked() {
+                        let _ = open::that(std::path::Path::new(&tool.path).parent().unwrap_or(std::path::Path::new(".")));
+                    }
+                    if ui.small_button("删除…").clicked() {
+                        app.pending_delete_tools = vec![tool.clone()];
+                        app.context_menu_tool = None;
+                    }
+                });
             }
-            icon_tile(ui, if tool.type_category == "压缩包" { "archive" } else if tool.type_category == "快捷方式" { "link" } else { "grid" }, palette, 34.0);
-            ui.vertical(|ui| {
-                ui.label(egui::RichText::new(&tool.name).strong());
-                ui.label(egui::RichText::new(format!("{} · {}", tool.category, tool.type_category)).color(palette.text_secondary).size(10.0));
-            });
         });
-        ui.add_space(4.0);
-        if !tool.note.is_empty() {
-            ui.label(egui::RichText::new(&tool.note).color(palette.text_secondary).small());
-        }
-        let version_line = if tool.version.is_empty() {
-            tool.size.clone()
-        } else {
-            format!("{} · {}", tool.version, tool.size)
-        };
-        ui.label(egui::RichText::new(version_line).color(palette.text_secondary).small());
-        ui.add(egui::Label::new(egui::RichText::new(&tool.path).color(palette.text_secondary).small()).truncate());
-        ui.separator();
-        ui.horizontal(|ui| {
-            if ui.small_button("运行").clicked() { app.run_tool(tool); }
-            if ui.small_button("⋯").clicked() { app.context_menu_tool = if app.context_menu_tool == Some(idx) { None } else { Some(idx) }; }
-        });
-        if app.context_menu_tool == Some(idx) {
-            ui.horizontal_wrapped(|ui| {
-                if ui.small_button("复制路径").clicked() { app.copy_path(tool, ctx); }
-                if ui.small_button("改名称").clicked() {
-                    app.edit_name_tool = Some(idx);
-                    app.edit_name_value = tool.name.clone();
-                    app.context_menu_tool = None;
-                }
-                if ui.small_button("备注").clicked() {
-                    app.edit_note_tool = Some(idx);
-                    app.edit_note_value = tool.note.clone();
-                    app.context_menu_tool = None;
-                }
-                if ui.small_button("定位").clicked() {
-                    let _ = open::that(std::path::Path::new(&tool.path).parent().unwrap_or(std::path::Path::new(".")));
-                }
-                if ui.small_button("删除文件…").clicked() {
-                    app.pending_delete_tools = vec![tool.clone()];
-                    app.context_menu_tool = None;
-                }
-            });
+}
+
+// Resizable, full-width table based on the former Python application's column layout.
+// The serial-number cell also hosts the bulk-selection checkbox.
+const LIST_MIN_WIDTHS: [f32; 7] = [72.0, 130.0, 90.0, 78.0, 116.0, 82.0, 120.0];
+const LIST_DEFAULT_WIDTHS: [f32; 7] = [74.0, 205.0, 128.0, 105.0, 165.0, 105.0, 180.0];
+
+fn list_cell(ui: &mut egui::Ui, row: egui::Rect, x: f32, width: f32,
+             id: impl std::hash::Hash, content: impl FnOnce(&mut egui::Ui)) {
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(x + 6.0, row.top() + 2.0),
+        egui::vec2((width - 12.0).max(1.0), (row.height() - 4.0).max(1.0)));
+    let clip = ui.clip_rect().intersect(rect);
+    let mut cell = ui.new_child(egui::UiBuilder::new()
+        .id_salt(id).max_rect(rect)
+        .layout(egui::Layout::left_to_right(egui::Align::Center)));
+    cell.set_clip_rect(clip);
+    content(&mut cell);
+}
+
+fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: ThemePalette) {
+    let id = egui::Id::new("tool_list_column_widths_v2");
+    let available = ui.available_width();
+    let mut widths = ctx.data(|d| d.get_temp::<[f32; 7]>(id)).unwrap_or_else(|| {
+        let mut w = LIST_DEFAULT_WIDTHS;
+        let base: f32 = w.iter().sum();
+        w[6] += (available - base).max(0.0);
+        w
+    });
+
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("拖动表头分隔线可调整列宽").size(12.0).color(palette.text_secondary));
+        if ui.small_button("重置列宽").clicked() {
+            widths = LIST_DEFAULT_WIDTHS;
+            let base: f32 = widths.iter().sum();
+            widths[6] += (available - base).max(0.0);
         }
     });
+
+    egui::ScrollArea::horizontal().id_salt("tool_list_horizontal_v2")
+        .auto_shrink([false, true]).show(ui, |ui| {
+        let total: f32 = widths.iter().sum();
+        ui.set_min_width(total.max(available));
+        let (header, _) = ui.allocate_exact_size(egui::vec2(total, 40.0), egui::Sense::hover());
+        ui.painter().rect_filled(header, 6.0, palette.tint);
+        let headers = ["序号", "名称", "分类", "版本", "添加时间", "类型", "备注"];
+        let mut x = header.left();
+        let mut updated = widths;
+        for (col, title) in headers.iter().enumerate() {
+            list_cell(ui, header, x, widths[col], ("tool_header_v2", col), |cell| {
+                cell.label(egui::RichText::new(*title).strong().color(palette.text));
+            });
+            x += widths[col];
+            if col < widths.len() - 1 {
+                let handle = egui::Rect::from_center_size(
+                    egui::pos2(x - 3.0, header.center().y), egui::vec2(9.0, header.height()));
+                let response = ui.interact(handle, id.with(col), egui::Sense::drag())
+                    .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+                let color = if response.hovered() || response.dragged() { palette.icon } else { palette.border };
+                ui.painter().line_segment(
+                    [egui::pos2(x - 3.0, header.top() + 6.0), egui::pos2(x - 3.0, header.bottom() - 6.0)],
+                    egui::Stroke::new(1.5, color),
+                );
+                if response.dragged() {
+                    updated[col] = (widths[col] + response.drag_delta().x).clamp(LIST_MIN_WIDTHS[col], 1600.0);
+                    ctx.request_repaint();
+                }
+            }
+        }
+
+        for i in 0..app.current_tools.len() {
+            let tool = app.current_tools[i].clone();
+            let mut selected = app.selected_tool_paths.contains(&tool.path);
+            let (row, _) = ui.allocate_exact_size(egui::vec2(total, 44.0), egui::Sense::hover());
+            let fill = if selected { palette.tint } else if i % 2 == 0 { palette.card } else { palette.content };
+            ui.painter().rect_filled(row, 3.0, fill);
+            let row_response = ui.interact(row, id.with(("tool_row_v2", i)), egui::Sense::click());
+            let mut x = row.left();
+
+            for col in 0..widths.len() {
+                list_cell(ui, row, x, widths[col], (&tool.path, col), |cell| {
+                    match col {
+                        0 => {
+                            cell.horizontal(|cell| {
+                                if cell.checkbox(&mut selected, "").changed() {
+                                    if selected { app.selected_tool_paths.insert(tool.path.clone()); }
+                                    else { app.selected_tool_paths.remove(&tool.path); }
+                                }
+                                cell.label(egui::RichText::new((i + 1).to_string()).color(palette.text_secondary));
+                            });
+                        }
+                        1 => {
+                            icon_tile(cell, if tool.type_category == "压缩包" { "archive" }
+                                else if tool.type_category == "快捷方式" { "link" }
+                                else if tool.type_category == "文档" { "folder" } else { "grid" }, palette, 24.0);
+                            cell.add(egui::Label::new(egui::RichText::new(&tool.name).strong().color(palette.text)).truncate())
+                                .on_hover_text(&tool.path);
+                        }
+                        2 => { cell.add(egui::Label::new(&tool.category).truncate()).on_hover_text(&tool.category); }
+                        3 => {
+                            let value = if tool.version.is_empty() { "—" } else { tool.version.as_str() };
+                            cell.add(egui::Label::new(value).truncate()).on_hover_text(value);
+                        }
+                        4 => {
+                            let value = if tool.add_time.is_empty() { "—" } else { tool.add_time.as_str() };
+                            cell.add(egui::Label::new(value).truncate()).on_hover_text(value);
+                        }
+                        5 => { cell.label(&tool.type_category); }
+                        _ => {
+                            let value = if tool.note.is_empty() { "—" } else { tool.note.as_str() };
+                            cell.add(egui::Label::new(value).truncate()).on_hover_text(value);
+                        }
+                    }
+                });
+                x += widths[col];
+            }
+
+            if row_response.double_clicked() {
+                app.run_tool(&tool);
+            }
+            row_response.context_menu(|menu| {
+                if menu.button(if tool.type_category == "压缩包" { "解压到所在目录" } else { "运行" }).clicked() {
+                    app.run_tool(&tool);
+                    menu.close_menu();
+                }
+                if menu.button("复制完整路径").clicked() {
+                    app.copy_path(&tool, ctx);
+                    menu.close_menu();
+                }
+                if menu.button("打开所在位置").clicked() {
+                    let _ = open::that(std::path::Path::new(&tool.path).parent().unwrap_or(std::path::Path::new(".")));
+                    menu.close_menu();
+                }
+                menu.separator();
+                if menu.button("修改名称").clicked() {
+                    app.edit_name_tool = Some(i);
+                    app.edit_name_value = tool.name.clone();
+                    menu.close_menu();
+                }
+                if menu.button("编辑备注").clicked() {
+                    app.edit_note_tool = Some(i);
+                    app.edit_note_value = tool.note.clone();
+                    menu.close_menu();
+                }
+                if menu.button("删除文件…").clicked() {
+                    app.pending_delete_tools = vec![tool.clone()];
+                    menu.close_menu();
+                }
+            });
+        }
+        widths = updated;
+    });
+    ctx.data_mut(|d| d.insert_temp(id, widths));
 }
 
 // Column widths are remembered for the current application session.
