@@ -176,6 +176,13 @@ impl Config {
         }
     }
 
+    /// 仅删除工具备注，不影响用户自定义名称。
+    pub fn remove_tool_note(&mut self, tool_path: &str) {
+        if let Some(section) = self.ini.section_mut(Some("ToolInfo")) {
+            section.remove(&format!("{}_note", tool_path));
+        }
+    }
+
     /// 添加主分类
     pub fn add_main_category(&mut self, name: &str) {
         let count = self.get_int("Categories", "count", 0) + 1;
