@@ -60,17 +60,28 @@ pub fn scan_directory(
             .get_tool_note(&path.to_string_lossy())
             .unwrap_or_default();
 
-        // 获取版本和添加时间
+        // Prefer the recorded import time. For files placed in Storage manually
+        // or predating the import ledger, fall back to the filesystem creation time.
         let path_str = path.to_string_lossy().to_string();
-        let (version, add_time) = added_record
-            .lookup(&path_str, &config)
-            .map(|rec| (rec.version.clone(), rec.add_time.clone()))
+        let added = added_record.lookup(&path_str, config);
+        let metadata = entry.metadata().ok();
+        let version = added
+            .map(|rec| rec.version.clone())
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| crate::model::read_file_version(&path))
+            .unwrap_or_default();
+        let add_time = added
+            .map(|rec| rec.add_time.clone())
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| metadata.as_ref().and_then(|m| m.created().ok())
+                .map(|time| chrono::DateTime::<chrono::Local>::from(time)
+                    .format("%Y-%m-%d %H:%M:%S").to_string()))
             .unwrap_or_default();
 
-        let metadata = entry.metadata();
         let size = metadata
+            .as_ref()
             .map(|m| crate::model::format_size(m.len()))
-            .unwrap_or_else(|_| "未知".into());
+            .unwrap_or_else(|| "未知".into());
 
         tools.push(Tool {
             name: custom_name,
@@ -138,14 +149,25 @@ pub fn scan_all(
             .unwrap_or_default();
 
         let path_str = path.to_string_lossy().to_string();
-        let (version, add_time) = added_record
-            .lookup(&path_str, &config)
-            .map(|rec| (rec.version.clone(), rec.add_time.clone()))
+        let added = added_record.lookup(&path_str, config);
+        let metadata = fs::metadata(path).ok();
+        let version = added
+            .map(|rec| rec.version.clone())
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| crate::model::read_file_version(path))
+            .unwrap_or_default();
+        let add_time = added
+            .map(|rec| rec.add_time.clone())
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| metadata.as_ref().and_then(|m| m.created().ok())
+                .map(|time| chrono::DateTime::<chrono::Local>::from(time)
+                    .format("%Y-%m-%d %H:%M:%S").to_string()))
             .unwrap_or_default();
 
-        let size = fs::metadata(path)
+        let size = metadata
+            .as_ref()
             .map(|m| crate::model::format_size(m.len()))
-            .unwrap_or_else(|_| "未知".into());
+            .unwrap_or_else(|| "未知".into());
 
         tools.push(Tool {
             name: custom_name,
