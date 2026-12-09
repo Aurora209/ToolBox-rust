@@ -260,6 +260,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn clearing_note_does_not_remove_custom_tool_name() {
+        let mut config = Config { ini: Config::create_default_ini(), path: PathBuf::new() };
+        let path = r"C:\\Storage\\Network\\tool.exe";
+        config.set_tool_name(path, "我的工具名称");
+        config.set_tool_note(path, "这是备注");
+        config.remove_tool_note(path);
+        assert_eq!(config.get_tool_name(path).as_deref(), Some("我的工具名称"));
+        assert_eq!(config.get_tool_note(path), None);
+    }
+
+    #[test]
     fn removing_categories_preserves_other_subcategories() {
         let mut config = Config { ini: Config::create_default_ini(), path: PathBuf::new() };
         config.add_main_category("A");
