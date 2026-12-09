@@ -137,15 +137,20 @@ impl Config {
 
     /// 设置工具备注
     pub fn set_tool_note(&mut self, tool_path: &str, note: &str) {
-        self.set("ToolInfo", &format!("{}_note", tool_path), note);
+        // Store as a JSON string so multi-line notes and delimiter characters
+        // survive INI persistence without corrupting adjacent fields.
+        let encoded = serde_json::to_string(note).unwrap_or_else(|_| note.to_string());
+        self.set("ToolInfo", &format!("{}_note", tool_path), &encoded);
     }
 
-    /// 获取工具备注
+    /// 获取工具备注；兼容早期直接存储的纯文本备注。
     pub fn get_tool_note(&self, tool_path: &str) -> Option<String> {
         self.ini
             .section(Some("ToolInfo"))
             .and_then(|s| s.get(&format!("{}_note", tool_path)))
-            .map(|s| s.to_string())
+            .map(|value| {
+                serde_json::from_str::<String>(value).unwrap_or_else(|_| value.to_string())
+            })
     }
 
     /// 记录工具添加信息
@@ -258,6 +263,18 @@ pub fn app_dir() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn note_storage_round_trips_multiline_and_legacy_plain_text() {
+        let mut config = Config { ini: Config::create_default_ini(), path: PathBuf::new() };
+        let path = r"C:\\Storage\\Network\\tool.exe";
+        let multiline = "第一行备注\\n第二行备注 | 参数说明";
+        config.set_tool_note(path, multiline);
+        assert_eq!(config.get_tool_note(path).as_deref(), Some(multiline));
+
+        config.set("ToolInfo", &format!("{}_note", path), "旧版纯文本备注");
+        assert_eq!(config.get_tool_note(path).as_deref(), Some("旧版纯文本备注"));
+    }
 
     #[test]
     fn clearing_note_does_not_remove_custom_tool_name() {
