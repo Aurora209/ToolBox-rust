@@ -427,11 +427,15 @@ pub fn rename_tool(app: &mut crate::App, tool_path: &str, new_name: &str) {
 }
 
 /// 编辑备注
-pub fn edit_note(app: &mut crate::App, tool_path: &str, new_note: &str) {
-    if new_note.is_empty() {
-        app.config.remove_tool_info(tool_path);
+pub fn edit_note(
+    app: &mut crate::App,
+    tool_path: &str,
+    new_note: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if new_note.trim().is_empty() {
+        app.config.remove_tool_note(tool_path);
     } else {
-        app.config.set_tool_note(tool_path, new_note);
+        app.config.set_tool_note(tool_path, new_note.trim());
     }
-    let _ = app.config.save();
+    app.config.save()
 }
