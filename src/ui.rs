@@ -791,7 +791,7 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: The
                                     value,
                                     secondary_text,
                                     egui::Align::Center,
-                                );
+                                ).on_hover_text("导入时记录；旧文件使用文件系统创建时间作为回退");
                             }
                             5 => {
                                 table_cell_text(
