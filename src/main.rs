@@ -630,5 +630,9 @@ impl eframe::App for App {
             }
         }
         ui::main_panel(self, ctx);
+        // A child dialog can queue a rescan after the polling step above.
+        if self.duplicate_scan_pending.is_some() || self.checksum_job.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        }
     }
 }

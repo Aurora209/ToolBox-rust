@@ -524,7 +524,7 @@ fn tool_card(
                 ui.label(egui::RichText::new(&tool.type_category).size(11.0).color(palette.text_secondary));
                 if let Some(group) = app.duplicate_group(&tool.path) {
                     ui.colored_label(ui.visuals().warn_fg_color, format!("重复 · {} 份", group.paths.len()))
-                        .on_hover_text("全库扫描快照；右键属性可查看同组文件");
+                        .on_hover_text("全库扫描快照；在工具操作菜单的属性中查看同组文件");
                 }
             });
             if app.context_menu_tool == Some(idx) {
@@ -1518,7 +1518,7 @@ fn library_integrity_bar(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, 
             } else {
                 ui.colored_label(ui.visuals().warn_fg_color, format!("{} · 检测不完整", label));
             }
-            if ui.checkbox(&mut app.duplicate_only, "仅显示重复文件").changed() {
+            if ui.checkbox(&mut app.duplicate_only, "仅显示重复文件").on_hover_text("与当前分类、搜索和类型筛选叠加；选择所有工具可查看全库").changed() {
                 app.refresh_tools();
             }
         } else if let Some(error) = &app.duplicate_scan_error {
@@ -1590,6 +1590,9 @@ fn file_properties_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
                         }
                     });
                 }
+            } else if !matches!((path.canonicalize(), app.storage_path.canonicalize()), (Ok(file), Ok(root)) if file.starts_with(root))
+                || !path.extension().and_then(|e| e.to_str()).map(|e| crate::model::is_supported_ext(&format!(".{}", e))).unwrap_or(false) {
+                ui.label("此文件不在当前工具库有效扫描范围内；可以计算完整性校验值。");
             } else if let Some(report) = &app.duplicate_report {
                 if report.errors.is_empty() {
                     ui.label("本次扫描未发现与该文件匹配的重复项。");
@@ -1657,6 +1660,12 @@ fn import_files_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
     standard_dialog(ctx, "导入工具", "import_dialog_v2", &mut open, |ui| {
         dialog_body(ui, |ui| {
         dialog_heading(ui, p, "folder", "添加本地软件", "先选择目标分类和导入方式，再选择文件。");
+        if ui.small_button("导入前查看文件属性").on_hover_text("先核对下载文件的指纹，不会导入或移动").clicked() {
+            if let Some(path) = rfd::FileDialog::new().set_title("选择待核验的文件").pick_file() {
+                app.open_file_properties(path);
+                ctx.request_repaint();
+            }
+        }
         ui.add_space(10.0);
         let mut destinations = Vec::new();
         for (i,cat) in app.config.get_categories().into_iter().enumerate() {
