@@ -229,15 +229,26 @@ fn is_launcher(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn has_direct_launcher(dir: &Path) -> bool {
+fn direct_launchers(dir: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(dir).ok().into_iter().flatten().flatten()
-        .any(|entry| entry.file_type().map(|t| t.is_file()).unwrap_or(false) && is_launcher(&entry.path()))
+        .filter_map(|entry| {
+            let path = entry.path();
+            if entry.file_type().map(|t| t.is_file()).unwrap_or(false) && is_launcher(&path) {
+                Some(path)
+            } else {
+                None
+            }
+        }).collect()
+}
+
+fn has_direct_launcher(dir: &Path) -> bool {
+    !direct_launchers(dir).is_empty()
 }
 
 fn support_directory(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     ["app", "data", "config", "configs", "plugins", "plugin", "locales",
-     "resources", "platforms", "lib", "libs", "runtime", "runtimes",
+     "resources", "platforms", "lib", "libs", "bin", "binaries", "program", "programs", "runtime", "runtimes",
      "portable", "_internal", "qt", "themes", "translations"]
         .iter().any(|marker| name == *marker || name.starts_with(&format!("{}.", marker)))
 }
@@ -245,7 +256,7 @@ fn support_directory(name: &str) -> bool {
 /// Only treat a directory as one app bundle when a launcher and companion
 /// assets belong together. A folder containing several unrelated EXEs is a collection.
 fn inspectable_bundle(dir: &Path) -> Option<(Vec<PathBuf>, bool)> {
-    let mut launchers = Vec::new();
+    let mut launchers = direct_launchers(dir);
     let mut child_dirs = Vec::new();
     let mut companion_files = 0usize;
     for entry in std::fs::read_dir(dir).ok()? {
@@ -254,30 +265,56 @@ fn inspectable_bundle(dir: &Path) -> Option<(Vec<PathBuf>, bool)> {
         if kind.is_symlink() { continue; }
         if kind.is_dir() {
             child_dirs.push(entry.path());
-        } else if kind.is_file() {
-            if is_launcher(&entry.path()) { launchers.push(entry.path()); }
-            else { companion_files += 1; }
+        } else if kind.is_file() && !is_launcher(&entry.path()) {
+            companion_files += 1;
+        }
+    }
+
+    let nested_launcher_dirs: Vec<PathBuf> = child_dirs.iter()
+        .filter(|path| has_direct_launcher(path))
+        .cloned()
+        .collect();
+
+    if launchers.is_empty() {
+        // Common green-app layout: Product\\App\\Product.exe plus sibling Data/Config folders.
+        // Only group one nested launcher directory with clear app-folder evidence.
+        let support_dirs = child_dirs.iter().filter(|path| {
+            path.file_name().and_then(|n| n.to_str()).map(support_directory).unwrap_or(false)
+        }).count();
+        let folder_name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
+        let generic_collection = [
+            "downloads", "download", "desktop", "programs", "software", "tools",
+            "绿色软件", "已解压", "压缩包", "exe运行", "程序", "工具", "下载", "桌面",
+        ].iter().any(|name| folder_name == *name);
+        if nested_launcher_dirs.len() != 1
+            || !(support_dirs > 0 || companion_files > 0 || (child_dirs.len() == 1 && !generic_collection && meaningful(&folder_name)))
+        {
+            return None;
+        }
+        launchers = direct_launchers(&nested_launcher_dirs[0]);
+    } else {
+        // A folder containing several child app roots is a collection, not one app.
+        // One nested helper launcher may still belong to the parent portable bundle.
+        if nested_launcher_dirs.len() >= 2
+            || (nested_launcher_dirs.len() > 0 && child_dirs.len() >= 3)
+        {
+            return None;
         }
     }
     if launchers.is_empty() { return None; }
 
-    let nested_apps = child_dirs.iter().filter(|path| has_direct_launcher(path)).count();
-    // A folder containing several child app roots is a collection, not one app.
-    // A single nested helper launcher may still belong to the parent portable bundle.
-    if nested_apps >= 2 || (nested_apps > 0 && child_dirs.len() >= 3) { return None; }
-
     let support_dirs = child_dirs.iter().filter(|path| {
         path.file_name().and_then(|n| n.to_str()).map(support_directory).unwrap_or(false)
     }).count();
-
-    let folder_label = dir.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
+    let folder_name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
     let generic_collection = [
         "downloads", "download", "desktop", "programs", "software", "tools",
         "绿色软件", "已解压", "压缩包", "exe运行", "程序", "工具", "下载", "桌面",
-    ].iter().any(|name| folder_label == *name);
+    ].iter().any(|name| folder_name == *name);
     let has_named_app_folder = child_dirs.len() == 1 && !generic_collection
-        && meaningful(&folder_label);
-    let has_companions = companion_files > 0 || support_dirs > 0 || has_named_app_folder;
+        && meaningful(&folder_name);
+    let has_companions = companion_files > 0 || support_dirs > 0 || has_named_app_folder
+        || !nested_launcher_dirs.is_empty();
     if !has_companions { return None; }
 
     launchers.sort_by_key(|path| {
@@ -286,10 +323,9 @@ fn inspectable_bundle(dir: &Path) -> Option<(Vec<PathBuf>, bool)> {
         let setup = installer_clue(&stem);
         (if stem == folder { 0 } else if !setup { 1 } else { 2 }, stem)
     });
-    let installer = launchers.first().map(|p| installer_clue(&p.to_string_lossy())).unwrap_or(false);
+    let installer = launchers.first().map(|p| installer_clue(&p.file_stem().and_then(|s| s.to_str()).unwrap_or(""))).unwrap_or(false);
     Some((launchers, installer))
 }
-
 fn inspect_bundle(dir: PathBuf, launchers: Vec<PathBuf>, installer: bool) -> Candidate {
     let primary = launchers.first().cloned();
     let mut metadata = Metadata::default();
@@ -431,6 +467,26 @@ mod tests {
         assert_eq!(item.file_count, 4);
         assert_eq!(item.primary_launcher.as_deref(), Some(app.join("WinSCP.exe").as_path()));
         assert!(item.path.join("Data").join("settings.xml").is_file());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn portable_bundle_with_nested_app_launcher_keeps_sibling_data_folder() {
+        let dir = std::env::temp_dir().join(format!("toolbox-nested-portable-{}-{}",
+            std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let root = dir.join("Downloads");
+        let app = root.join("MyGreenApp");
+        std::fs::create_dir_all(app.join("App")).unwrap();
+        std::fs::create_dir_all(app.join("Data")).unwrap();
+        std::fs::write(app.join("App").join("MyGreenApp.exe"), b"launcher").unwrap();
+        std::fs::write(app.join("App").join("runtime.dll"), b"dependency").unwrap();
+        std::fs::write(app.join("Data").join("settings.ini"), b"portable settings").unwrap();
+        let report = scan(Vec::new(), Some(root.clone()));
+        assert_eq!(report.candidates.len(), 1);
+        let item = &report.candidates[0];
+        assert_eq!(item.kind, CandidateKind::PortableBundle);
+        assert_eq!(item.primary_launcher.as_deref(), Some(app.join("App").join("MyGreenApp.exe").as_path()));
+        assert_eq!(item.file_count, 3);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
