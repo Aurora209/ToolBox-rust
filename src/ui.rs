@@ -1625,20 +1625,21 @@ fn file_properties_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
     standard_dialog(ctx, "文件属性", "file_properties_v1", &mut open, |ui| {
         dialog_body(ui, |ui| {
             let Some(path) = app.checksum_path.clone() else { ui.label("未选择文件"); return; };
-            let visible_tool = app.current_tools.iter().find(|tool| std::path::Path::new(&tool.path) == path.as_path());
+            // Own a snapshot so the dialog can mutably access App when starting checksum work.
+            let visible_tool = app.current_tools.iter().find(|tool| std::path::Path::new(&tool.path) == path.as_path()).cloned();
             let filename = path.file_name().unwrap_or_default().to_string_lossy();
-            let name = visible_tool.map(|tool| tool.name.as_str()).unwrap_or(filename.as_ref());
+            let name = visible_tool.as_ref().map(|tool| tool.name.as_str()).unwrap_or(filename.as_ref());
             dialog_heading(ui, p, "grid", name, "文件信息、重复文件状态与完整性校验");
             ui.label(path.to_string_lossy().as_ref());
             ui.horizontal(|ui| {
                 if ui.small_button("复制路径").clicked() { ui.ctx().copy_text(path.to_string_lossy().into_owned()); }
                 if ui.small_button("打开所在目录").clicked() {
-                    let target = visible_tool.and_then(|tool| tool.bundle_root.as_deref().map(std::path::Path::new))
+                    let target = visible_tool.as_ref().and_then(|tool| tool.bundle_root.as_deref().map(std::path::Path::new))
                         .or_else(|| path.parent());
                     if let Some(target) = target { let _ = open::that(target); }
                 }
             });
-            if let Some(tool) = visible_tool.filter(|tool| tool.bundle_root.is_some()) {
+            if let Some(tool) = visible_tool.as_ref().filter(|tool| tool.bundle_root.is_some()) {
                 ui.label(format!("软件目录总大小：{}", tool.size));
             } else {
                 match std::fs::metadata(&path) {
@@ -1646,7 +1647,7 @@ fn file_properties_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
                     Err(error) => { ui.colored_label(ui.visuals().warn_fg_color, format!("文件信息读取失败：{}", error)); }
                 }
             }
-            if let Some(tool) = visible_tool {
+            if let Some(tool) = visible_tool.as_ref() {
                 if let Some(root) = &tool.bundle_root { ui.label(format!("完整软件目录：{}", root)); }
                 ui.label(format!("分类：{}    版本：{}", tool.category, if tool.version.is_empty() { "—" } else { &tool.version }));
                 ui.label(format!("添加时间：{}", if tool.add_time.is_empty() { "—" } else { &tool.add_time }));
@@ -1727,7 +1728,7 @@ fn file_properties_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
                     Err(error) => { ui.colored_label(ui.visuals().warn_fg_color, error); }
                 }
             }
-            ui.label(egui::RichText::new(if visible_tool.and_then(|tool| tool.bundle_root.as_ref()).is_some() { "当前指纹针对主启动程序文件；完整软件目录及其配套文件作为整体保留。" } else { "指纹实时读取文件，结果为计算时快照。匹配不代表文件安全或发布者身份已验证。" }).size(11.0).color(p.text_secondary));
+            ui.label(egui::RichText::new(if visible_tool.as_ref().and_then(|tool| tool.bundle_root.as_ref()).is_some() { "当前指纹针对主启动程序文件；完整软件目录及其配套文件作为整体保留。" } else { "指纹实时读取文件，结果为计算时快照。匹配不代表文件安全或发布者身份已验证。" }).size(11.0).color(p.text_secondary));
         });
         dialog_footer(ui, |ui| { if dialog_done(ui) { close = true; } });
     });
