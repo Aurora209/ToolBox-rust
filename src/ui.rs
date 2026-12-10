@@ -1438,7 +1438,7 @@ fn smart_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
             }
             let categories = app.smart_categories();
             if categories.is_empty() {
-                if ui.button("先创建分类").clicked() { app.show_category_settings = true; }
+                ui.label(egui::RichText::new("尚无现有分类；确认入库时会自动创建推荐分类。无法识别的项目默认建议「待分类」。").size(11.0).color(p.text_secondary));
             } else if ui.button("管理分类").clicked() { app.show_category_settings = true; }
             if let Some(report) = &mut app.smart_report {
                 ui.separator();
@@ -1474,6 +1474,9 @@ fn smart_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
                             if !item.description.is_empty() { ui.label(format!("描述：{}", item.description)); }
                             if !item.version.is_empty() { ui.label(format!("版本：{}", item.version)); }
                             ui.label(format!("建议：{} · {}", if item.suggestion.is_empty() { "待分类" } else { &item.suggestion }, item.reason));
+                            if !categories.contains(&item.suggestion) {
+                                ui.label(egui::RichText::new("该分类尚不存在；勾选此项目并确认入库后，ToolBox 会自动创建分类。").size(11.0).color(p.icon));
+                            }
                             ui.horizontal(|ui| {
                                 ui.label("目标分类");
                                 egui::ComboBox::from_id_salt("smart_destination")
@@ -1481,6 +1484,10 @@ fn smart_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
                                     .width(220.0)
                                     .show_ui(ui, |ui| {
                                         ui.selectable_value(&mut item.destination, String::new(), "请选择");
+                                        if !categories.contains(&item.suggestion) {
+                                            let create_label = format!("＋ 确认入库时自动创建：{}", item.suggestion);
+                                            ui.selectable_value(&mut item.destination, item.suggestion.clone(), create_label);
+                                        }
                                         for cat in &categories { ui.selectable_value(&mut item.destination, cat.clone(), cat); }
                                     });
                             });

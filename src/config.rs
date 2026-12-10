@@ -234,6 +234,42 @@ impl Config {
         self.set("Categories", "count", &count.to_string());
     }
 
+    /// Ensure a suggested category exists. Supports one optional subcategory path (main/sub).
+    /// Returns true when the configuration was changed.
+    pub fn ensure_category_path(&mut self, category_path: &str) -> Result<bool, String> {
+        let parts: Vec<&str> = category_path.split('/').collect();
+        if parts.is_empty() || parts.len() > 2 {
+            return Err("分类路径格式无效。".into());
+        }
+        let valid = |name: &str| {
+            let name = name.trim();
+            !name.is_empty() && name != "." && name != ".."
+                && name.chars().count() <= 48
+                && !name.chars().any(|ch| ch.is_control() || "\\/:*?\"<>|".contains(ch))
+        };
+        if !valid(parts[0]) || (parts.len() == 2 && !valid(parts[1])) {
+            return Err("分类名称包含空白、路径分隔符或 Windows 不允许的字符。".into());
+        }
+        let main_name = parts[0].trim();
+        let categories = self.get_categories();
+        let mut changed = false;
+        let main_idx = if let Some(index) = categories.iter().position(|name| name == main_name) {
+            index as i64 + 1
+        } else {
+            self.add_main_category(main_name);
+            changed = true;
+            self.get_categories().len() as i64
+        };
+        if parts.len() == 2 {
+            let sub_name = parts[1].trim();
+            if !self.get_subcategories(main_idx).iter().any(|name| name == sub_name) {
+                self.add_subcategory(main_idx, sub_name);
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+
     /// 删除主分类
     pub fn delete_main_category(&mut self, idx: i64) {
         let count = self.get_int("Categories", "count", 0);
@@ -338,6 +374,18 @@ mod tests {
 
         config.set("ToolInfo", &format!("{}_note", path), "旧版纯文本备注");
         assert_eq!(config.get_tool_note(path).as_deref(), Some("旧版纯文本备注"));
+    }
+
+    #[test]
+    fn ensure_category_path_creates_missing_categories_once() {
+        let mut config = Config { ini: Config::create_default_ini(), path: PathBuf::new() };
+        assert!(config.ensure_category_path("网络工具").unwrap());
+        assert!(!config.ensure_category_path("网络工具").unwrap());
+        assert!(config.ensure_category_path("网络工具/远程连接").unwrap());
+        assert!(!config.ensure_category_path("网络工具/远程连接").unwrap());
+        assert_eq!(config.get_categories(), vec!["网络工具".to_string()]);
+        assert_eq!(config.get_subcategories(1), vec!["远程连接".to_string()]);
+        assert!(config.ensure_category_path("../危险目录").is_err());
     }
 
     #[test]

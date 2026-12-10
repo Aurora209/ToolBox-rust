@@ -394,24 +394,58 @@ impl App {
     }
 
     pub fn import_smart_selection(&mut self) {
-        let categories = self.smart_categories();
         let selected = self.smart_report.as_ref()
             .map(|report| report.candidates.iter().filter(|item| item.selected).cloned().collect::<Vec<_>>())
             .unwrap_or_default();
+        if selected.is_empty() {
+            self.status_msg = "请先勾选需要整理的文件。".into();
+            return;
+        }
+
         let mut results = Vec::new();
         let previous = (self.selected_category.clone(), self.showing_all, self.drag_action);
-        self.drag_action = DragAction::Copy;
-        let mut file_groups: std::collections::BTreeMap<String, Vec<(String, String)>> = std::collections::BTreeMap::new();
+        let mut valid_items = Vec::new();
+        let mut categories_changed = false;
 
+        // Create missing target categories only after the user confirms selected items.
+        // Validate source paths first, so an out-of-scope item cannot create a category.
         for item in selected {
-            if !categories.contains(&item.destination) {
-                results.push(format!("未选择有效目标分类：{}", item.path.display()));
+            if item.destination.trim().is_empty() {
+                results.push(format!("未选择目标分类：{}", item.path.display()));
                 continue;
             }
             let safe_path = item.path.canonicalize();
             let root = self.storage_path.canonicalize();
             if !matches!((&safe_path, &root), (Ok(path), Ok(root)) if !path.starts_with(root)) {
                 results.push(format!("文件已在工具库中或路径无法核验，未整理：{}", item.path.display()));
+                continue;
+            }
+            match self.config.ensure_category_path(&item.destination) {
+                Ok(changed) => {
+                    categories_changed |= changed;
+                    valid_items.push(item);
+                }
+                Err(error) => results.push(format!("分类「{}」创建失败：{}", item.destination, error)),
+            }
+        }
+
+        if categories_changed {
+            if let Err(error) = self.config.save() {
+                self.selected_category = previous.0;
+                self.showing_all = previous.1;
+                self.drag_action = previous.2;
+                self.smart_results = vec![format!("自动创建分类后保存配置失败，已停止导入文件：{}", error)];
+                self.status_msg = "分类配置保存失败，未执行智能整理。".into();
+                return;
+            }
+        }
+
+        let categories = self.smart_categories();
+        self.drag_action = DragAction::Copy;
+        let mut file_groups: std::collections::BTreeMap<String, Vec<(String, String)>> = std::collections::BTreeMap::new();
+        for item in valid_items {
+            if !categories.contains(&item.destination) {
+                results.push(format!("未能建立有效目标分类：{}", item.path.display()));
                 continue;
             }
             self.selected_category = Some(item.destination.clone());
@@ -445,7 +479,7 @@ impl App {
         if let Some(report) = &mut self.smart_report {
             for item in &mut report.candidates { item.selected = false; }
         }
-        self.status_msg = "智能分类整理完成，请查看结果；绿色软件目录已整体保留。".into();
+        self.status_msg = "智能分类整理完成；缺失分类已按确认的目标自动创建。".into();
     }
 
     pub fn duplicate_group(&self, path: &str) -> Option<&duplicates::DuplicateGroup> {
@@ -671,12 +705,18 @@ impl eframe::App for App {
         if let Some(receiver) = &self.smart_scan {
             match receiver.try_recv() {
                 Ok(mut report) => {
-                    let categories = self.smart_categories();
                     for item in &mut report.candidates {
-                        if categories.contains(&item.suggestion) {
-                            item.destination = item.suggestion.clone();
-                            item.selected = true;
-                        }
+                        let suggestion = if item.suggestion.trim().is_empty() {
+                            "待分类"
+                        } else {
+                            item.suggestion.as_str()
+                        };
+                        item.destination = suggestion.to_string();
+                        // Confident recommendations are preselected. Unknown or conflicting
+                        // files remain unchecked but have a safe fallback destination.
+                        item.selected = suggestion != "待分类"
+                            && !item.reason.contains("需人工确认")
+                            && !item.reason.contains("缺少可靠用途线索");
                     }
                     self.smart_report = Some(report);
                     self.smart_scan = None;

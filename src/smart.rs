@@ -125,6 +125,7 @@ pub fn inspect(path: PathBuf) -> Candidate {
     }
     let evidence = format!("{} {} {} {}", fields.name, fields.description, stem, zip_hints);
     let (suggestion, reason) = classify(&evidence, &ext);
+    let suggestion = if suggestion.trim().is_empty() { "待分类".to_string() } else { suggestion };
     let name = identified_name.clone().unwrap_or_else(|| stem.clone());
     let version = crate::model::read_file_version(&path).unwrap_or_default();
     let kind = classify_file_kind(&path, &fields);
@@ -365,6 +366,7 @@ fn inspect_bundle(dir: PathBuf, launchers: Vec<PathBuf>, installer: bool) -> Can
     }
     let evidence = format!("{} {} {} {}", metadata.name, metadata.description, folder_name, evidence_names.join(" "));
     let (suggestion, reason) = classify(&evidence, "");
+    let suggestion = if suggestion.trim().is_empty() { "待分类".to_string() } else { suggestion };
     Candidate {
         path: dir,
         kind: if installer { CandidateKind::InstallerBundle } else { CandidateKind::PortableBundle },
@@ -522,6 +524,14 @@ mod tests {
         assert_eq!(report.candidates.len(), 2);
         assert!(report.candidates.iter().all(|item| item.kind == CandidateKind::StandaloneExecutable));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unknown_classification_gets_safe_review_category() {
+        let (suggestion, reason) = classify("checker-win-x64", ".exe");
+        let destination = if suggestion.trim().is_empty() { "待分类" } else { &suggestion };
+        assert_eq!(destination, "待分类");
+        assert!(reason.contains("缺少可靠用途线索"));
     }
 
     #[test]
