@@ -101,10 +101,12 @@ pub struct App {
     pub show_auto_record_settings: bool,
     pub show_import_files: bool,
     pub show_welcome: bool,
-    pub show_duplicates: bool,
+    pub duplicate_only: bool,
+    pub duplicate_groups_by_path: std::collections::HashMap<PathBuf, usize>,
+    pub duplicate_scan_pending: Option<bool>,
     pub show_checksums: bool,
     pub checksum_path: Option<PathBuf>,
-    pub checksum_job: Option<std::sync::mpsc::Receiver<Result<duplicates::Checksums, String>>>,
+    pub checksum_job: Option<(PathBuf, std::sync::mpsc::Receiver<Result<duplicates::Checksums, String>>)>,
     pub checksum_result: Option<Result<duplicates::Checksums, String>>,
     pub checksum_expected: String,
     pub show_smart: bool,
@@ -170,7 +172,9 @@ impl Default for App {
             show_auto_record_settings: false,
             show_import_files: false,
             show_welcome: true,
-            show_duplicates: false,
+            duplicate_only: false,
+            duplicate_groups_by_path: std::collections::HashMap::new(),
+            duplicate_scan_pending: Some(false),
             show_checksums: false,
             checksum_path: None,
             checksum_job: None,
@@ -232,6 +236,9 @@ impl App {
             &self.search_query,
             &self.type_filter,
         );
+        if self.duplicate_only {
+            self.current_tools.retain(|tool| self.duplicate_groups_by_path.contains_key(std::path::Path::new(&tool.path)));
+        }
         // 过滤条件或分类变化后，只保留当前仍可见的选择，避免误批量操作。
         self.selected_tool_paths
             .retain(|path| self.current_tools.iter().any(|tool| tool.path == *path));
@@ -246,6 +253,8 @@ impl App {
     /// 删除工具
     pub fn delete_tool(&mut self, tool: &Tool) -> Result<(), String> {
         let result = runner::delete_tool(self, tool);
+        // A failed record save may still follow a successful physical deletion.
+        self.request_duplicate_scan(false);
         // 即使配置保存失败或文件已不存在，也刷新界面，避免保留过期行。
         self.refresh_tools();
         match result {
@@ -380,10 +389,26 @@ impl App {
         self.status_msg = "智能分类导入已结束，请查看结果。".into();
     }
 
-    pub fn open_checksum(&mut self, path: Option<PathBuf>) {
+    pub fn duplicate_group(&self, path: &str) -> Option<&duplicates::DuplicateGroup> {
+        let index = self.duplicate_groups_by_path.get(std::path::Path::new(path))?;
+        self.duplicate_report.as_ref()?.groups.get(*index)
+    }
+
+    /// Invalidate old results immediately; coalesce requests while a worker is running.
+    pub fn request_duplicate_scan(&mut self, force: bool) {
+        self.duplicate_scan_pending = Some(force || self.duplicate_scan_pending.unwrap_or(false));
+        self.duplicate_report = None;
+        self.duplicate_groups_by_path.clear();
+        self.duplicate_scan_error = None;
+        if self.duplicate_only {
+            self.duplicate_only = false;
+            self.refresh_tools();
+        }
+    }
+
+    pub fn open_file_properties(&mut self, path: PathBuf) {
         self.show_checksums = true;
-        if self.checksum_job.is_some() { return; }
-        if let Some(path) = path {
+        if self.checksum_path.as_ref() != Some(&path) {
             self.checksum_path = Some(path);
             self.checksum_result = None;
             self.checksum_expected.clear();
@@ -394,20 +419,22 @@ impl App {
         if self.checksum_job.is_some() { return; }
         let Some(path) = self.checksum_path.clone() else { return; };
         self.checksum_result = None;
+        let job_path = path.clone();
         let (sender, receiver) = std::sync::mpsc::channel();
         match std::thread::Builder::new().name("file-checksum".into()).spawn(move || {
             let _ = sender.send(duplicates::checksums(&path).map_err(|e| e.to_string()));
         }) {
-            Ok(_) => self.checksum_job = Some(receiver),
+            Ok(_) => self.checksum_job = Some((job_path, receiver)),
             Err(error) => self.checksum_result = Some(Err(error.to_string())),
         }
     }
 
-    pub fn start_duplicate_scan(&mut self, force: bool) {
+    fn start_duplicate_scan(&mut self, force: bool) {
         if self.duplicate_scan.is_some() { return; }
         let root = self.storage_path.clone();
         let (sender, receiver) = std::sync::mpsc::channel();
         self.duplicate_report = None;
+        self.duplicate_groups_by_path.clear();
         self.duplicate_scan_error = None;
         match std::thread::Builder::new().name("duplicate-scan".into()).spawn(move || {
             let _ = sender.send(duplicates::scan(&root, force));
@@ -497,6 +524,8 @@ impl App {
                 Err(e) => failures.push(format!("{}：{}", file, e)),
             }
         }
+        // Import failures can also leave a partially copied file. Refresh the snapshot.
+        self.request_duplicate_scan(false);
         if success > 0 {
             if let Err(error) = self.config.save() {
                 failures.push(format!("文件已导入，但添加时间和版本记录保存失败：{}", error));
@@ -535,22 +564,47 @@ impl eframe::App for App {
         }
         if let Some(receiver) = &self.duplicate_scan {
             match receiver.try_recv() {
-                Ok(report) => { self.duplicate_report = Some(report); self.duplicate_scan = None; },
+                Ok(report) => {
+                    self.duplicate_scan = None;
+                    // Never publish a result from before a known import/delete/extraction.
+                    if self.duplicate_scan_pending.is_none() {
+                        self.duplicate_groups_by_path.clear();
+                        for (index, group) in report.groups.iter().enumerate() {
+                            for path in &group.paths {
+                                self.duplicate_groups_by_path.insert(path.clone(), index);
+                            }
+                        }
+                        self.duplicate_report = Some(report);
+                    }
+                },
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.duplicate_scan = None;
-                    self.duplicate_scan_error = Some("检测线程异常结束，请重新扫描。".into());
-                }
+                    self.duplicate_scan_error = Some("检测线程异常结束，请刷新重试。".into());
+                },
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     ctx.request_repaint_after(std::time::Duration::from_millis(150));
                 }
             }
         }
-        if let Some(receiver) = &self.checksum_job {
+        if self.duplicate_scan.is_none() {
+            if let Some(force) = self.duplicate_scan_pending.take() {
+                self.start_duplicate_scan(force);
+                ctx.request_repaint_after(std::time::Duration::from_millis(150));
+            }
+        }
+        if let Some((path, receiver)) = &self.checksum_job {
             match receiver.try_recv() {
-                Ok(result) => { self.checksum_result = Some(result); self.checksum_job = None; },
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Ok(result) => {
+                    if self.checksum_path.as_ref() == Some(path) {
+                        self.checksum_result = Some(result);
+                    }
                     self.checksum_job = None;
-                    self.checksum_result = Some(Err("校验线程异常结束，请重试。".into()));
+                },
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    if self.checksum_path.as_ref() == Some(path) {
+                        self.checksum_result = Some(Err("校验线程异常结束，请重试。".into()));
+                    }
+                    self.checksum_job = None;
                 },
                 Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(150)),
             }
