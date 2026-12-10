@@ -86,12 +86,26 @@ mod native {
             return None;
         }
         let old = unsafe { SelectObject(dc, bitmap) };
+        // DIB memory is undefined on allocation; clear it so transparent pixels stay transparent.
+        unsafe { std::ptr::write_bytes(bits as *mut u8, 0, 32 * 32 * 4); }
         let drawn = unsafe { DrawIconEx(dc, 0, 0, info.h_icon, 32, 32, 0, ptr::null_mut(), 3) };
         let rgba = if drawn != 0 {
             let bgra = unsafe { std::slice::from_raw_parts(bits as *const u8, 32 * 32 * 4) };
             let mut rgba = vec![0u8; bgra.len()];
             for (src, dst) in bgra.chunks_exact(4).zip(rgba.chunks_exact_mut(4)) {
-                dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0]; dst[3] = src[3];
+                let alpha = src[3];
+                dst[3] = alpha;
+                if alpha == 0 {
+                    dst[0] = 0; dst[1] = 0; dst[2] = 0;
+                } else {
+                    // GDI can return premultiplied BGRA; egui ColorImage expects straight RGBA.
+                    let unpremultiply = |channel: u8| -> u8 {
+                        ((u32::from(channel) * 255 + u32::from(alpha) / 2) / u32::from(alpha)).min(255) as u8
+                    };
+                    dst[0] = unpremultiply(src[2]);
+                    dst[1] = unpremultiply(src[1]);
+                    dst[2] = unpremultiply(src[0]);
+                }
             }
             Some(rgba)
         } else { None };
