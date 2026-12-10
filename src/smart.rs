@@ -72,7 +72,7 @@ fn norm(value: &str) -> String {
 fn classify(evidence: &str, ext: &str) -> (String, String) {
     let s = norm(evidence);
     let rules: &[(&str, &[&str])] = &[
-        ("网络工具", &["wireshark","rustdesk","anydesk","teamviewer","winscp","flashfxp","securecrt","iperf","networkpinger","scanport","filezilla","putty","clashverge","openvpn","wireguard","nmap","网络诊断","远程桌面"]),
+        ("网络工具", &["wireshark","rustdesk","anydesk","teamviewer","1remote","winscp","flashfxp","securecrt","iperf","networkpinger","scanport","idm","utorrent","filezilla","putty","clashverge","openvpn","wireguard","nmap","网络诊断","远程桌面"]),
         ("系统工具", &["cpuz","gpuz","crystaldiskinfo","crystaldiskmark","sysinternals","autoruns","processmonitor","powertoys","hwinfo","diskgenius","everything","360drvmgr","驱动管理"]),
         ("办公工具", &["libreoffice","wps office","microsoft office","notepad++","notepadplusplus","sumatrapdf","pdf24","foxit","acrobat","文件批量重命名","文本编辑器"]),
         ("开发工具", &["visualstudiocode","vscode","beyondcompare","bcompare","githubdesktop","python","nodejs","jetbrains","dockerdesktop","navicat","开发工具","源代码编辑器"]),
