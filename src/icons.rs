@@ -52,7 +52,7 @@ mod native {
     }
 
     pub fn load(path: &std::path::Path) -> Option<ColorImage> {
-        let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         let mut info: ShellFileInfoW = unsafe { std::mem::zeroed() };
         // SHGFI_ICON | SHGFI_LARGEICON. Shell resolves shortcut IconLocation as Explorer does.
         let found = unsafe {
