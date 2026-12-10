@@ -212,7 +212,10 @@ pub fn move_file_to_category(
     match action {
         crate::model::DragAction::Copy => {
             if source_path.is_dir() {
-                copy_dir_recursive(source_path, &target_path)?;
+                if let Err(error) = copy_dir_recursive(source_path, &target_path) {
+                    let _ = fs::remove_dir_all(&target_path);
+                    return Err(error);
+                }
             } else {
                 fs::copy(source_path, &target_path)?;
             }
@@ -236,13 +239,38 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), Box<dyn std::error::
         let entry = entry?;
         let src_path = entry.path();
         let dst_path = dst.join(entry.file_name());
-        if src_path.is_dir() {
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            return Err(format!("软件目录包含符号链接，已停止复制以避免丢失或越界：{}", src_path.display()).into());
+        } else if kind.is_dir() {
             copy_dir_recursive(&src_path, &dst_path)?;
-        } else {
+        } else if kind.is_file() {
             fs::copy(&src_path, &dst_path)?;
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod directory_copy_tests {
+    use super::*;
+
+    #[test]
+    fn directory_copy_preserves_nested_support_files_and_rejects_symlinks() {
+        let root = std::env::temp_dir().join(format!("toolbox-copy-bundle-{}-{}",
+            std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let src = root.join("source");
+        let dst = root.join("target");
+        fs::create_dir_all(src.join("Data")).unwrap();
+        fs::write(src.join("app.exe"), b"launcher").unwrap();
+        fs::write(src.join("app.dll"), b"dependency").unwrap();
+        fs::write(src.join("Data").join("settings.ini"), b"portable settings").unwrap();
+        copy_dir_recursive(&src, &dst).unwrap();
+        assert_eq!(fs::read(dst.join("app.exe")).unwrap(), b"launcher");
+        assert_eq!(fs::read(dst.join("app.dll")).unwrap(), b"dependency");
+        assert_eq!(fs::read(dst.join("Data").join("settings.ini")).unwrap(), b"portable settings");
+        fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[cfg(test)]

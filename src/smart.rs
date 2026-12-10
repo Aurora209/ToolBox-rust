@@ -72,13 +72,13 @@ fn norm(value: &str) -> String {
 fn classify(evidence: &str, ext: &str) -> (String, String) {
     let s = norm(evidence);
     let rules: &[(&str, &[&str])] = &[
-        ("网络工具", &["wireshark","rustdesk","anydesk","teamviewer","winscp","filezilla","putty","clashverge","openvpn","wireguard","nmap","网络诊断","远程桌面"]),
-        ("系统工具", &["cpuz","gpuz","crystaldiskinfo","crystaldiskmark","sysinternals","autoruns","processmonitor","powertoys","hwinfo","diskgenius","驱动管理"]),
+        ("网络工具", &["wireshark","rustdesk","anydesk","teamviewer","winscp","flashfxp","securecrt","iperf","networkpinger","scanport","filezilla","putty","clashverge","openvpn","wireguard","nmap","网络诊断","远程桌面"]),
+        ("系统工具", &["cpuz","gpuz","crystaldiskinfo","crystaldiskmark","sysinternals","autoruns","processmonitor","powertoys","hwinfo","diskgenius","everything","360drvmgr","驱动管理"]),
         ("办公工具", &["libreoffice","wps office","microsoft office","notepad++","notepadplusplus","sumatrapdf","pdf24","foxit","acrobat","文件批量重命名","文本编辑器"]),
-        ("开发工具", &["visualstudiocode","vscode","beyondcompare","bcompare","githubdesktop","python","nodejs","jetbrains","dockerdesktop","源代码编辑器"]),
+        ("开发工具", &["visualstudiocode","vscode","beyondcompare","bcompare","githubdesktop","python","nodejs","jetbrains","dockerdesktop","navicat","开发工具","源代码编辑器"]),
         ("压缩解压", &["7zip","winrar","peazip","bandizip","压缩解压"]),
-        ("图形设计", &["photoshop","illustrator","gimp","inkscape","blender","affinityphoto","cinema4d","krita","图像编辑"]),
-        ("影音工具", &["vlcmediaplayer","vlc","ffmpeg","audacity","obsstudio","potplayer","handbrake","mediainfo"]),
+        ("图形设计", &["photoshop","illustrator","gimp","inkscape","blender","affinityphoto","cinema4d","krita","snipaste","axure","图像编辑"]),
+        ("影音工具", &["vlcmediaplayer","vlc","ffmpeg","audacity","obsstudio","potplayer","bandicam","kwmusic","handbrake","mediainfo"]),
         ("安全工具", &["malwarebytes","bitdefender","keepass","veracrypt","kaspersky","密码管理器"]),
         ("浏览器", &["googlechrome","chromium","mozilla firefox","firefox","microsoftedge","bravebrowser"]),
     ];
@@ -206,7 +206,7 @@ fn classify_file_kind(path: &Path, fields: &Metadata) -> CandidateKind {
     let ext = path.extension().and_then(|v| v.to_str()).unwrap_or("").to_ascii_lowercase();
     if matches!(ext.as_str(), "zip" | "rar" | "7z" | "tar" | "gz" | "bz2" | "xz") {
         CandidateKind::Archive
-    } else if ext == "msi" || installer_clue(&path.to_string_lossy()) || installer_clue(&fields.description) {
+    } else if ext == "msi" || path.file_stem().and_then(|v| v.to_str()).map(installer_clue).unwrap_or(false) || installer_clue(&fields.description) {
         CandidateKind::Installer
     } else if ext == "exe" || ext == "bat" || ext == "cmd" || ext == "lnk" {
         CandidateKind::StandaloneExecutable
@@ -262,7 +262,9 @@ fn inspectable_bundle(dir: &Path) -> Option<(Vec<PathBuf>, bool)> {
     if launchers.is_empty() { return None; }
 
     let nested_apps = child_dirs.iter().filter(|path| has_direct_launcher(path)).count();
-    if nested_apps > 0 { return None; }
+    // A folder containing several child app roots is a collection, not one app.
+    // A single nested helper launcher may still belong to the parent portable bundle.
+    if nested_apps >= 2 || (nested_apps > 0 && child_dirs.len() >= 3) { return None; }
 
     let support_dirs = child_dirs.iter().filter(|path| {
         path.file_name().and_then(|n| n.to_str()).map(support_directory).unwrap_or(false)

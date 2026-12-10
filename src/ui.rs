@@ -1484,6 +1484,21 @@ fn smart_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
                                         for cat in &categories { ui.selectable_value(&mut item.destination, cat.clone(), cat); }
                                     });
                             });
+                            if item.kind.is_directory() {
+                                egui::ComboBox::from_id_salt(("bundle_kind", i))
+                                    .selected_text(item.kind.label())
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut item.kind, smart::CandidateKind::PortableBundle, "已解压绿色软件目录");
+                                        ui.selectable_value(&mut item.kind, smart::CandidateKind::InstallerBundle, "安装程序目录");
+                                    });
+                            } else if item.path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("exe")).unwrap_or(false) {
+                                egui::ComboBox::from_id_salt(("file_kind", i))
+                                    .selected_text(item.kind.label())
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut item.kind, smart::CandidateKind::StandaloneExecutable, "独立 EXE · 可直接运行");
+                                        ui.selectable_value(&mut item.kind, smart::CandidateKind::Installer, "安装程序 EXE · 需要安装");
+                                    });
+                            }
                             ui.checkbox(&mut item.use_name, if item.kind.is_directory() {
                                 "将识别名称用于主启动程序显示名称"
                             } else {
