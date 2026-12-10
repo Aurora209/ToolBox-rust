@@ -270,8 +270,14 @@ fn inspectable_bundle(dir: &Path) -> Option<(Vec<PathBuf>, bool)> {
         path.file_name().and_then(|n| n.to_str()).map(support_directory).unwrap_or(false)
     }).count();
 
-    let has_companions = companion_files > 0 || support_dirs > 0
-        || (launchers.len() == 1 && child_dirs.len() == 1);
+    let folder_label = dir.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
+    let generic_collection = [
+        "downloads", "download", "desktop", "programs", "software", "tools",
+        "绿色软件", "已解压", "压缩包", "exe运行", "程序", "工具", "下载", "桌面",
+    ].iter().any(|name| folder_label == *name);
+    let has_named_app_folder = child_dirs.len() == 1 && !generic_collection
+        && meaningful(&folder_label);
+    let has_companions = companion_files > 0 || support_dirs > 0 || has_named_app_folder;
     if !has_companions { return None; }
 
     launchers.sort_by_key(|path| {
