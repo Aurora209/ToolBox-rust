@@ -28,6 +28,8 @@ pub enum VersionSource {
 pub struct Tool {
     pub name: String,
     pub path: String,
+    /// Complete software folder when this row represents a portable bundle.
+    pub bundle_root: Option<String>,
     pub ext: String,
     pub type_category: String,
     pub size: String,

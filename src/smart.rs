@@ -428,6 +428,11 @@ fn recursive_launchers(root: &Path) -> Vec<PathBuf> {
     launchers
 }
 
+/// Return the preferred launcher without exposing a bundle's internal files as separate tools.
+pub fn primary_launcher_for_directory(root: &Path) -> Option<PathBuf> {
+    recursive_launchers(root).into_iter().next()
+}
+
 fn apply_green_layout_subcategory(candidate: &mut Candidate, source_group: &str) {
     let subcategory = match candidate.kind {
         CandidateKind::StandaloneExecutable => "独立运行程序",
