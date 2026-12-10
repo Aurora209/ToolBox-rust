@@ -100,6 +100,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             if nav_action(ui, "工具记录", "clock", false, palette).clicked() { app.show_tools_record = true; }
             if nav_action(ui, "压缩包管理", "archive", false, palette).clicked() { app.show_archive_manager = true; }
             if nav_action(ui, "重复文件检测", "link", false, palette).clicked() { app.show_duplicates = true; }
+            if nav_action(ui, "文件指纹校验", "grid", false, palette).clicked() { app.open_checksum(None); }
             if nav_action(ui, "智能分类整理", "folder", false, palette).clicked() { app.show_smart = true; }
             if nav_action(ui, "自动记录设置", "sliders", false, palette).clicked() { app.show_auto_record_settings = true; }
             if nav_action(ui, "使用帮助", "help", false, palette).clicked() { app.show_welcome = true; }
@@ -249,6 +250,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
     if app.show_tools_record { tools_record_dialog(ctx, app); }
     if app.show_archive_manager { archive_manager_dialog(ctx, app); }
     if app.show_duplicates { duplicates_dialog(ctx, app, palette); }
+    if app.show_checksums { checksums_dialog(ctx, app, palette); }
     if app.show_smart { smart_dialog(ctx, app, palette); }
     if app.show_auto_record_settings { auto_record_dialog(ctx, app); }
     if app.show_import_files { import_files_dialog(ctx, app, palette); }
@@ -526,6 +528,7 @@ fn tool_card(
                 ui.horizontal_wrapped(|ui| {
                     if ui.small_button("运行").clicked() { app.run_tool(tool); }
                     if ui.small_button("复制路径").clicked() { app.copy_path(tool, ctx); }
+                    if ui.small_button("校验").clicked() { app.open_checksum(Some(std::path::PathBuf::from(&tool.path))); }
                     if ui.small_button("改名称").clicked() {
                         app.edit_name_tool = Some(idx);
                         app.edit_name_value = tool.name.clone();
@@ -860,6 +863,10 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: The
                     }
                     if menu.button("复制完整路径").clicked() {
                         app.copy_path(&tool, ctx);
+                        menu.close_menu();
+                    }
+                    if menu.button("文件指纹校验").clicked() {
+                        app.open_checksum(Some(std::path::PathBuf::from(&tool.path)));
                         menu.close_menu();
                     }
                     if menu.button("打开所在位置").clicked() {
@@ -1479,20 +1486,93 @@ fn smart_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
     app.show_smart = open && !close;
 }
 
+fn checksums_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
+    let mut open = true;
+    let mut close = false;
+    standard_dialog(ctx, "文件指纹校验", "checksums_dialog_v1", &mut open, |ui| {
+        dialog_body(ui, |ui| {
+            dialog_heading(ui, p, "grid", "文件指纹校验", "按需读取完整文件，计算 BLAKE3、SHA-256 和 MD5。");
+            if app.checksum_job.is_some() {
+                ui.horizontal(|ui| { ui.spinner(); ui.label("正在计算…"); });
+            } else {
+                ui.horizontal(|ui| {
+                    if ui.button("选择文件").clicked() {
+                        if let Some(path) = rfd::FileDialog::new().pick_file() {
+                            app.open_checksum(Some(path));
+                        }
+                    }
+                    if ui.add_enabled_ui(app.checksum_path.is_some(), |ui| primary_button(ui, "计算校验值", p)).inner.clicked() {
+                        app.start_checksum();
+                        ctx.request_repaint();
+                    }
+                });
+            }
+            if let Some(path) = &app.checksum_path {
+                ui.label(path.to_string_lossy().as_ref());
+            }
+            if let Some(result) = &app.checksum_result {
+                match result {
+                    Ok(hashes) => {
+                        ui.label(format!("文件大小：{}", crate::model::format_size(hashes.size)));
+                        for (name, hash) in [("BLAKE3", &hashes.blake3), ("SHA-256", &hashes.sha256), ("MD5", &hashes.md5)] {
+                            ui.horizontal(|ui| {
+                                ui.strong(name);
+                                if ui.small_button("复制").clicked() { ui.ctx().copy_text(hash.clone()); }
+                            });
+                            ui.label(hash.as_str());
+                        }
+                        ui.separator();
+                        ui.label("与可信来源提供的校验值比较（可选）");
+                        ui.add(egui::TextEdit::singleline(&mut app.checksum_expected)
+                            .desired_width(ui.available_width()).hint_text("粘贴 64 位或 32 位十六进制校验值"));
+                        let expected = app.checksum_expected.trim().to_ascii_lowercase();
+                        if !expected.is_empty() {
+                            if !expected.bytes().all(|b| b.is_ascii_hexdigit()) || !matches!(expected.len(), 32 | 64) {
+                                ui.colored_label(ui.visuals().warn_fg_color, "校验值格式无效。");
+                            } else if expected == hashes.sha256 {
+                                ui.colored_label(p.success, "SHA-256 匹配");
+                            } else if expected == hashes.blake3 {
+                                ui.colored_label(p.success, "BLAKE3 匹配");
+                            } else if expected == hashes.md5 {
+                                ui.colored_label(p.success, "MD5 匹配（仅传统兼容校验）");
+                            } else {
+                                ui.colored_label(ui.visuals().warn_fg_color, "不匹配。");
+                            }
+                        }
+                    }
+                    Err(error) => { ui.colored_label(ui.visuals().warn_fg_color, error); }
+                }
+            }
+            ui.label(egui::RichText::new("校验值为计算时快照；匹配不代表文件安全或发布者身份已验证。MD5 不用于安全认证。").size(11.0).color(p.text_secondary));
+        });
+        dialog_footer(ui, |ui| { if dialog_done(ui) { close = true; } });
+    });
+    app.show_checksums = open && !close;
+}
+
 fn duplicates_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
     let mut open = true;
     let mut close = false;
     standard_dialog(ctx, "重复文件检测", "duplicates_dialog_v1", &mut open, |ui| {
         dialog_body(ui, |ui| {
-            dialog_heading(ui, p, "link", "重复文件检测", "扫描整个 Storage，按大小和完整字节内容识别重复文件。");
+            dialog_heading(ui, p, "link", "重复文件检测", "文件大小 → BLAKE3 指纹 → 完整字节复核。");
             ui.label("只读检测，不会自动删除或移动文件。");
             ui.label(egui::RichText::new(format!("范围：{}", app.storage_path.display())).color(p.text_secondary));
             if app.duplicate_scan.is_some() {
                 ui.horizontal(|ui| { ui.spinner(); ui.label("正在检测，请稍候…"); });
-            } else if primary_button(ui, "扫描整个工具库", p).clicked() {
-                app.start_duplicate_scan();
-                ctx.request_repaint();
+            } else {
+                ui.horizontal(|ui| {
+                    if primary_button(ui, "快速扫描", p).clicked() {
+                        app.start_duplicate_scan(false);
+                        ctx.request_repaint();
+                    }
+                    if ui.button("强制重新计算").clicked() {
+                        app.start_duplicate_scan(true);
+                        ctx.request_repaint();
+                    }
+                });
             }
+            ui.label(egui::RichText::new("快速扫描使用大小、时间等元数据判断缓存是否有效；强制扫描跳过缓存，适用于保留原时间戳的文件变更。").size(11.0).color(p.text_secondary));
             if let Some(error) = &app.duplicate_scan_error {
                 ui.colored_label(ui.visuals().warn_fg_color, error);
             }
@@ -1500,6 +1580,8 @@ fn duplicates_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
                 ui.separator();
                 let repeated: usize = report.groups.iter().map(|g| g.paths.len() - 1).sum();
                 ui.strong(format!("已枚举 {} 个文件 · 重复 {} 组 · 多余副本 {} 个", report.scanned, report.groups.len(), repeated));
+                ui.label(format!("缓存命中 {} 个 · 实际计算 BLAKE3 {} 个（仅同大小候选）", report.cache_hits, report.hashed));
+                if let Some(warning) = &report.cache_warning { ui.colored_label(ui.visuals().warn_fg_color, warning); }
                 ui.label(egui::RichText::new("结果为扫描时快照；文件发生变动后请重新扫描。").size(11.0).color(p.text_secondary));
                 if !report.errors.is_empty() {
                     ui.colored_label(ui.visuals().warn_fg_color, format!("检测不完整：{} 项无法核验", report.errors.len()));

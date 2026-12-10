@@ -102,6 +102,11 @@ pub struct App {
     pub show_import_files: bool,
     pub show_welcome: bool,
     pub show_duplicates: bool,
+    pub show_checksums: bool,
+    pub checksum_path: Option<PathBuf>,
+    pub checksum_job: Option<std::sync::mpsc::Receiver<Result<duplicates::Checksums, String>>>,
+    pub checksum_result: Option<Result<duplicates::Checksums, String>>,
+    pub checksum_expected: String,
     pub show_smart: bool,
     pub smart_report: Option<smart::Report>,
     pub smart_scan: Option<std::sync::mpsc::Receiver<smart::Report>>,
@@ -166,6 +171,11 @@ impl Default for App {
             show_import_files: false,
             show_welcome: true,
             show_duplicates: false,
+            show_checksums: false,
+            checksum_path: None,
+            checksum_job: None,
+            checksum_result: None,
+            checksum_expected: String::new(),
             show_smart: false,
             smart_report: None,
             smart_scan: None,
@@ -370,14 +380,37 @@ impl App {
         self.status_msg = "智能分类导入已结束，请查看结果。".into();
     }
 
-    pub fn start_duplicate_scan(&mut self) {
+    pub fn open_checksum(&mut self, path: Option<PathBuf>) {
+        self.show_checksums = true;
+        if self.checksum_job.is_some() { return; }
+        if let Some(path) = path {
+            self.checksum_path = Some(path);
+            self.checksum_result = None;
+            self.checksum_expected.clear();
+        }
+    }
+
+    pub fn start_checksum(&mut self) {
+        if self.checksum_job.is_some() { return; }
+        let Some(path) = self.checksum_path.clone() else { return; };
+        self.checksum_result = None;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        match std::thread::Builder::new().name("file-checksum".into()).spawn(move || {
+            let _ = sender.send(duplicates::checksums(&path).map_err(|e| e.to_string()));
+        }) {
+            Ok(_) => self.checksum_job = Some(receiver),
+            Err(error) => self.checksum_result = Some(Err(error.to_string())),
+        }
+    }
+
+    pub fn start_duplicate_scan(&mut self, force: bool) {
         if self.duplicate_scan.is_some() { return; }
         let root = self.storage_path.clone();
         let (sender, receiver) = std::sync::mpsc::channel();
         self.duplicate_report = None;
         self.duplicate_scan_error = None;
         match std::thread::Builder::new().name("duplicate-scan".into()).spawn(move || {
-            let _ = sender.send(duplicates::scan(&root));
+            let _ = sender.send(duplicates::scan(&root, force));
         }) {
             Ok(_) => self.duplicate_scan = Some(receiver),
             Err(error) => self.duplicate_scan_error = Some(error.to_string()),
@@ -510,6 +543,16 @@ impl eframe::App for App {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     ctx.request_repaint_after(std::time::Duration::from_millis(150));
                 }
+            }
+        }
+        if let Some(receiver) = &self.checksum_job {
+            match receiver.try_recv() {
+                Ok(result) => { self.checksum_result = Some(result); self.checksum_job = None; },
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.checksum_job = None;
+                    self.checksum_result = Some(Err("校验线程异常结束，请重试。".into()));
+                },
+                Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(150)),
             }
         }
         if let Some(receiver) = &self.smart_scan {
