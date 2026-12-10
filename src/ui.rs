@@ -154,7 +154,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             ui.label(egui::RichText::new("管理").size(11.0).color(palette.text_secondary).strong());
             if nav_action(ui, "分类设置", "folder", false, palette).clicked() { app.show_category_settings = true; }
             if nav_action(ui, "工具记录", "clock", false, palette).clicked() { app.show_tools_record = true; }
-            if nav_action(ui, "文件指纹校验", "shield", false, palette).clicked() {
+            if nav_action(ui, "文件指纹与校验", "shield", false, palette).clicked() {
                 if let Some(path) = rfd::FileDialog::new().set_title("选择需要计算指纹的文件").pick_file() {
                     app.open_file_properties(path);
                 }
@@ -882,12 +882,15 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: The
                                 } else {
                                     tool.name.clone()
                                 };
-                                let response = table_cell_text(cell, &label, primary_text, egui::Align::Min);
-                                if let Some(group) = app.duplicate_group(&tool.path) {
-                                    response.on_hover_text(format!("{}\n全库检测：同组 {} 份（扫描快照），右键查看文件属性。", tool.name, group.paths.len()));
-                                } else {
-                                    response.on_hover_text(&tool.name);
-                                }
+                                cell.horizontal(|cell| {
+                                    tool_icon_tile(cell, ctx, &tool, palette, 18.0);
+                                    let response = table_cell_text(cell, &label, primary_text, egui::Align::Min);
+                                    if let Some(group) = app.duplicate_group(&tool.path) {
+                                        response.on_hover_text(format!("{}\n全库检测：同组 {} 份（扫描快照），右键查看文件属性。", tool.name, group.paths.len()));
+                                    } else {
+                                        response.on_hover_text(&tool.name);
+                                    }
+                                });
                             }
                             2 => {
                                 table_cell_text(
