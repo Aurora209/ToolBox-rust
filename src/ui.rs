@@ -154,11 +154,17 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             ui.label(egui::RichText::new("管理").size(11.0).color(palette.text_secondary).strong());
             if nav_action(ui, "分类设置", "folder", false, palette).clicked() { app.show_category_settings = true; }
             if nav_action(ui, "工具记录", "clock", false, palette).clicked() { app.show_tools_record = true; }
-            if nav_action(ui, "文件指纹与校验", "shield", false, palette).clicked() {
-                if let Some(path) = rfd::FileDialog::new().set_title("选择需要计算指纹的文件").pick_file() {
-                    app.open_file_properties(path);
+            ui.horizontal(|ui| {
+                if nav_action(ui, "文件指纹与重复检测", "shield", false, palette).clicked() {
+                    app.request_duplicate_scan(false);
+                    app.status_msg = "已请求全库 BLAKE3 指纹扫描；相同指纹仍须完整字节复核。".into();
                 }
-            }
+                if ui.small_button("校验").on_hover_text("选择单个文件，按需计算 BLAKE3 / SHA-256 / MD5").clicked() {
+                    if let Some(path) = rfd::FileDialog::new().set_title("选择需要计算指纹的文件").pick_file() {
+                        app.open_file_properties(path);
+                    }
+                }
+            });
             if nav_action(ui, "压缩包管理", "archive", false, palette).clicked() { app.show_archive_manager = true; }
             if nav_action(ui, "智能分类整理", "folder", false, palette).clicked() { app.show_smart = true; }
             if nav_action(ui, "自动记录设置", "sliders", false, palette).clicked() { app.show_auto_record_settings = true; }
