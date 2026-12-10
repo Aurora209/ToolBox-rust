@@ -1428,13 +1428,13 @@ fn smart_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
                             app.start_smart_scan(paths, None);
                         }
                     }
-                    if ui.button("扫描下载文件夹").clicked() {
+                    if ui.button("选择文件夹（含子文件夹）").clicked() {
                         if let Some(folder) = rfd::FileDialog::new().pick_folder() {
                             app.start_smart_scan(Vec::new(), Some(folder));
                         }
                     }
                 });
-                ui.label(egui::RichText::new("文件夹扫描仅检查所选目录第一层，且仅限工具库支持的文件类型。").size(11.0).color(p.text_secondary));
+                ui.label(egui::RichText::new("递归扫描所选文件夹及其所有子文件夹；仅识别工具库支持的文件类型，不跟随目录符号链接。").size(11.0).color(p.text_secondary));
             }
             let categories = app.smart_categories();
             if categories.is_empty() {

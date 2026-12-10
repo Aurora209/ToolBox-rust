@@ -169,18 +169,16 @@ fn pe_strings(path: &Path) -> Option<Metadata> {
 pub fn scan(mut files: Vec<PathBuf>, folder: Option<PathBuf>) -> Report {
     let mut report = Report::default();
     if let Some(folder) = folder {
-        match std::fs::read_dir(&folder) {
-            Ok(entries) => for entry in entries {
-                match entry {
-                    Ok(entry) => match entry.file_type() {
-                        Ok(kind) if kind.is_file() => files.push(entry.path()),
-                        Ok(_) => {},
-                        Err(e) => report.errors.push(format!("{}: {}", entry.path().display(), e)),
-                    },
-                    Err(e) => report.errors.push(e.to_string()),
+        // Recursively inspect the selected directory and all nested folders.
+        // Do not follow symlinks: the scan must stay within the folder the user selected.
+        for entry in walkdir::WalkDir::new(&folder).follow_links(false).into_iter() {
+            match entry {
+                Ok(entry) if entry.depth() > 0 && entry.file_type().is_file() => {
+                    files.push(entry.into_path());
                 }
-            },
-            Err(e) => report.errors.push(format!("{}: {}", folder.display(), e)),
+                Ok(_) => {}
+                Err(error) => report.errors.push(error.to_string()),
+            }
         }
     }
     files.sort(); files.dedup();
@@ -199,6 +197,36 @@ pub fn scan(mut files: Vec<PathBuf>, folder: Option<PathBuf>) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn folder_scan_recurses_into_nested_directories_and_filters_extensions() {
+        let dir = std::env::temp_dir().join(format!(
+            "toolbox-smart-recursive-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let nested = dir.join("Downloads").join("Vendor").join("Version 2");
+        std::fs::create_dir_all(&nested).unwrap();
+        let top_file = dir.join("Downloads").join("setup.exe");
+        let nested_file = nested.join("renamed-installer.msi");
+        let deep_file = nested.join("portable.zip");
+        let ignored_file = nested.join("debug.dll");
+        std::fs::write(&top_file, b"top").unwrap();
+        std::fs::write(&nested_file, b"msi").unwrap();
+        std::fs::write(&deep_file, b"zip").unwrap();
+        std::fs::write(&ignored_file, b"dll").unwrap();
+
+        let report = scan(Vec::new(), Some(dir.join("Downloads")));
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(report.candidates.len(), 3);
+        assert!(report.candidates.iter().any(|item| item.path == top_file));
+        assert!(report.candidates.iter().any(|item| item.path == nested_file));
+        assert!(report.candidates.iter().any(|item| item.path == deep_file));
+        assert!(!report.candidates.iter().any(|item| item.path == ignored_file));
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn rules_classify_known_products_not_generic_installers() {
         assert_eq!(classify("RustDesk setup", ".exe").0, "网络工具");
