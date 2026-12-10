@@ -62,15 +62,30 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             });
 
             ui.add_space(10.0);
-            ui.label(egui::RichText::new("分类").size(11.0).color(palette.text_secondary).strong());
+            let categories = app.config.get_categories();
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("分类").size(11.0).color(palette.text_secondary).strong());
+                if !categories.is_empty() {
+                    let all_collapsed = categories.iter().all(|cat| app.config.get_bool("Sidebar", cat, false));
+                    let action = if all_collapsed { "全部展开" } else { "全部折叠" };
+                    if ui.small_button(action).clicked() {
+                        let value = if all_collapsed { "0" } else { "1" };
+                        for cat in &categories {
+                            app.config.set("Sidebar", cat, value);
+                        }
+                        if let Err(error) = app.config.save() {
+                            app.status_msg = format!("分类折叠状态保存失败：{}", error);
+                        }
+                    }
+                }
+            });
             ui.add_space(4.0);
-            let category_scroll_height = (ui.available_height() - 220.0).max(120.0);
+            let category_scroll_height = (ui.available_height() - 260.0).max(120.0);
             egui::ScrollArea::vertical()
                 .id_salt("sidebar_category_tree")
                 .max_height(category_scroll_height)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    let categories = app.config.get_categories();
                     if categories.is_empty() {
                         ui.label(egui::RichText::new("暂无分类").color(palette.text_secondary).size(12.0));
                         if primary_button(ui, "＋ 添加分类", palette).clicked() {
