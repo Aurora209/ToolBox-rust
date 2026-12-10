@@ -275,6 +275,13 @@ fn inspectable_bundle(dir: &Path) -> Option<(Vec<PathBuf>, bool)> {
         .cloned()
         .collect();
 
+    let folder_label = dir.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
+    let generic_collection = [
+        "downloads", "download", "desktop", "programs", "software", "tools",
+        "绿色软件", "已解压", "压缩包", "exe运行", "程序", "工具", "下载", "桌面",
+    ].iter().any(|name| folder_label == *name);
+    if generic_collection { return None; }
+
     if launchers.is_empty() {
         // Common green-app layout: Product\\App\\Product.exe plus sibling Data/Config folders.
         // Only group one nested launcher directory with clear app-folder evidence.
@@ -487,6 +494,20 @@ mod tests {
         assert_eq!(item.kind, CandidateKind::PortableBundle);
         assert_eq!(item.primary_launcher.as_deref(), Some(app.join("App").join("MyGreenApp.exe").as_path()));
         assert_eq!(item.file_count, 3);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn generic_download_root_is_not_grouped_with_child_apps() {
+        let dir = std::env::temp_dir().join(format!("toolbox-download-root-{}-{}",
+            std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let root = dir.join("Downloads");
+        std::fs::create_dir_all(root.join("Vendor")).unwrap();
+        std::fs::write(root.join("setup.exe"), b"installer").unwrap();
+        std::fs::write(root.join("Vendor").join("portable.exe"), b"launcher").unwrap();
+        let report = scan(Vec::new(), Some(root.clone()));
+        assert_eq!(report.candidates.len(), 2);
+        assert!(report.candidates.iter().all(|item| !item.kind.is_directory()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
