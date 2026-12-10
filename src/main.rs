@@ -271,7 +271,7 @@ impl App {
 
     /// 复制路径
     pub fn copy_path(&mut self, tool: &Tool, ctx: &egui::Context) {
-        ctx.copy_text(tool.path.clone());
+        ctx.copy_text(tool.bundle_root.clone().unwrap_or_else(|| tool.path.clone()));
         self.status_msg = "路径已复制到剪贴板".into();
     }
 

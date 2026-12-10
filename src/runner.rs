@@ -74,13 +74,20 @@ pub fn delete_tool(app: &mut crate::App, tool: &Tool) -> Result<(), String> {
         ));
     }
     let path = Path::new(&tool.path);
-
-    // 只有实际文件删除成功后，才清理工具库记录。
-    if !path.is_file() {
-        return Err(format!("文件不存在或不是普通文件：{}", tool.path));
+    if let Some(root_text) = tool.bundle_root.as_deref() {
+        let root = Path::new(root_text);
+        if !root.is_dir() { return Err(format!("软件目录不存在：{}", root.display())); }
+        let storage = app.storage_path.canonicalize().map_err(|e| format!("无法确认工具库路径：{}", e))?;
+        let canonical_root = root.canonicalize().map_err(|e| format!("无法确认软件目录：{}", e))?;
+        if !canonical_root.starts_with(&storage) {
+            return Err("软件目录不在当前工具库内，已取消删除。".into());
+        }
+        std::fs::remove_dir_all(&canonical_root)
+            .map_err(|e| format!("删除软件目录失败：{} ({})", canonical_root.display(), e))?;
+    } else {
+        if !path.is_file() { return Err(format!("文件不存在或不是普通文件：{}", tool.path)); }
+        std::fs::remove_file(path).map_err(|e| format!("删除文件失败：{} ({})", tool.path, e))?;
     }
-    std::fs::remove_file(path)
-        .map_err(|e| format!("删除文件失败：{} ({})", tool.path, e))?;
 
     // 删除自定义图标
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");

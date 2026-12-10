@@ -81,7 +81,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                     for sub in app.config.get_subcategories((i + 1) as i64) {
                         let full = format!("{}/{}", cat, sub);
                         let selected = app.selected_category.as_deref() == Some(full.as_str()) && !app.showing_all;
-                        nav_button(ui, &format!("  {}", sub), "folder", selected, palette, || {
+                        nav_sub_button(ui, &sub, selected, palette, || {
                             app.showing_all = false;
                             app.selected_category = Some(full.clone());
                             app.refresh_tools();
@@ -151,7 +151,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                 egui::ComboBox::from_id_salt("type_filter")
                     .selected_text(&app.type_filter)
                     .show_ui(ui, |ui| {
-                        for v in ["全部", "可执行文件", "脚本文件", "注册表", "快捷方式", "压缩包", "文档", "其他"] {
+                        for v in ["全部", "绿色软件目录", "可执行文件", "脚本文件", "注册表", "快捷方式", "压缩包", "文档", "其他"] {
                             if ui.selectable_value(&mut app.type_filter, v.to_string(), v).changed() {
                                 app.refresh_tools();
                             }
@@ -395,6 +395,22 @@ fn nav_action(ui: &mut egui::Ui, label: &str, icon: &str, selected: bool, p: The
     response.on_hover_text(label.trim())
 }
 
+fn nav_sub_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    selected: bool,
+    p: ThemePalette,
+    on_click: impl FnOnce(),
+) {
+    let mut activate = false;
+    ui.horizontal(|ui| {
+        ui.add_space(13.0);
+        ui.label(egui::RichText::new("└").size(12.0).color(p.text_secondary));
+        if nav_action(ui, label, "folder", selected, p).clicked() { activate = true; }
+    });
+    if activate { on_click(); }
+}
+
 fn nav_button(ui: &mut egui::Ui, label: &str, icon: &str, selected: bool, p: ThemePalette, on_click: impl FnOnce()) {
     if nav_action(ui, label, icon, selected, p).clicked() { on_click(); }
 }
@@ -511,7 +527,8 @@ fn tool_card(
             ui.vertical_centered(|ui| {
                 icon_tile(
                     ui,
-                    if tool.type_category == "压缩包" { "archive" }
+                    if tool.type_category == "绿色软件目录" { "folder" }
+                    else if tool.type_category == "压缩包" { "archive" }
                     else if tool.type_category == "快捷方式" { "link" }
                     else if tool.type_category == "文档" { "folder" }
                     else { "grid" },
@@ -549,7 +566,9 @@ fn tool_card(
                         app.context_menu_tool = None;
                     }
                     if ui.small_button("定位").clicked() {
-                        let _ = open::that(std::path::Path::new(&tool.path).parent().unwrap_or(std::path::Path::new(".")));
+                        let target = tool.bundle_root.as_deref().map(std::path::Path::new)
+                            .unwrap_or_else(|| std::path::Path::new(&tool.path).parent().unwrap_or(std::path::Path::new(".")));
+                        let _ = open::that(target);
                     }
                     if ui.small_button("删除…").clicked() {
                         app.pending_delete_tools = vec![tool.clone()];
@@ -1022,14 +1041,19 @@ fn delete_confirmation_dialog(ctx: &egui::Context, app: &mut App) {
                 egui::Color32::from_rgb(210, 105, 65),
                 "危险操作：这会从磁盘删除实际文件，而不只是从列表隐藏。",
             );
-            ui.label(format!("即将删除 {} 个工具文件及其关联的自定义图标和记录。", count));
+            let bundle_count = app.pending_delete_tools.iter().filter(|tool| tool.bundle_root.is_some()).count();
+            let file_count = count.saturating_sub(bundle_count);
+            ui.label(format!("即将删除 {} 个普通文件、{} 个完整软件目录及其关联记录。", file_count, bundle_count));
+            if bundle_count > 0 {
+                ui.colored_label(egui::Color32::from_rgb(210, 105, 65), "删除绿色软件目录会连同目录内的主程序、DLL、插件、配置和数据文件一起删除。");
+            }
             ui.label("此操作不可撤销。请确认已备份或不再需要这些文件。");
         });
         dialog_footer(ui, |ui| {
                 if ui.button("取消").clicked() {
                     app.pending_delete_tools.clear();
                 }
-                if ui.button("确认删除文件").clicked() {
+                if ui.button("确认删除").clicked() {
                     let pending = std::mem::take(&mut app.pending_delete_tools);
                     let mut deleted = 0usize;
                     let mut errors = Vec::new();
@@ -1611,14 +1635,21 @@ fn file_properties_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
             ui.horizontal(|ui| {
                 if ui.small_button("复制路径").clicked() { ui.ctx().copy_text(path.to_string_lossy().into_owned()); }
                 if ui.small_button("打开所在目录").clicked() {
-                    if let Some(parent) = path.parent() { let _ = open::that(parent); }
+                    let target = visible_tool.and_then(|tool| tool.bundle_root.as_deref().map(std::path::Path::new))
+                        .or_else(|| path.parent());
+                    if let Some(target) = target { let _ = open::that(target); }
                 }
             });
-            match std::fs::metadata(&path) {
-                Ok(meta) => { ui.label(format!("文件大小：{}", crate::model::format_size(meta.len()))); }
-                Err(error) => { ui.colored_label(ui.visuals().warn_fg_color, format!("文件信息读取失败：{}", error)); }
+            if let Some(tool) = visible_tool.filter(|tool| tool.bundle_root.is_some()) {
+                ui.label(format!("软件目录总大小：{}", tool.size));
+            } else {
+                match std::fs::metadata(&path) {
+                    Ok(meta) => { ui.label(format!("文件大小：{}", crate::model::format_size(meta.len()))); }
+                    Err(error) => { ui.colored_label(ui.visuals().warn_fg_color, format!("文件信息读取失败：{}", error)); }
+                }
             }
             if let Some(tool) = visible_tool {
+                if let Some(root) = &tool.bundle_root { ui.label(format!("完整软件目录：{}", root)); }
                 ui.label(format!("分类：{}    版本：{}", tool.category, if tool.version.is_empty() { "—" } else { &tool.version }));
                 ui.label(format!("添加时间：{}", if tool.add_time.is_empty() { "—" } else { &tool.add_time }));
                 if !tool.note.is_empty() { ui.label(format!("备注：{}", tool.note)); }
@@ -1698,7 +1729,7 @@ fn file_properties_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
                     Err(error) => { ui.colored_label(ui.visuals().warn_fg_color, error); }
                 }
             }
-            ui.label(egui::RichText::new("指纹实时读取文件，结果为计算时快照。匹配不代表文件安全或发布者身份已验证。").size(11.0).color(p.text_secondary));
+            ui.label(egui::RichText::new(if visible_tool.and_then(|tool| tool.bundle_root.as_ref()).is_some() { "当前指纹针对主启动程序文件；完整软件目录及其配套文件作为整体保留。" } else { "指纹实时读取文件，结果为计算时快照。匹配不代表文件安全或发布者身份已验证。" }).size(11.0).color(p.text_secondary));
         });
         dialog_footer(ui, |ui| { if dialog_done(ui) { close = true; } });
     });
