@@ -46,7 +46,7 @@ fn main() -> Result<(), eframe::Error> {
     };
 
     eframe::run_native(
-        "便携软件管理箱",
+        "本地文件管理器",
         options,
         Box::new(move |cc| {
             // 注册中文字体

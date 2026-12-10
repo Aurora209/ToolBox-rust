@@ -2,7 +2,7 @@
 name = "toolbox"
 version = "2.0.0"
 edition = "2021"
-description = "便携软件管理箱 (Rust 重写版)"
+description = "本地文件管理器"
 
 [dependencies]
 eframe = "0.29"

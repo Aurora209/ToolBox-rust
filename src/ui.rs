@@ -13,8 +13,8 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             ui.horizontal(|ui| {
                 icon_tile(ui, "grid", palette, 36.0);
                 ui.vertical(|ui| {
-                    ui.label(egui::RichText::new("便携软件管理箱").size(20.0).strong().color(palette.text));
-                    ui.label(egui::RichText::new("PORTABLE SOFTWARE MANAGER").size(9.0).color(palette.text_secondary));
+                    ui.label(egui::RichText::new("本地文件管理器").size(20.0).strong().color(palette.text));
+                    ui.label(egui::RichText::new("LOCAL FILE MANAGER").size(9.0).color(palette.text_secondary));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button(if dark { "切换浅色" } else { "切换深色" }).clicked() {
