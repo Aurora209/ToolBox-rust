@@ -265,11 +265,12 @@ mod category_level_scan_tests {
     use std::path::PathBuf;
 
     fn test_config() -> Config {
-        let mut config = Config { ini: Config::create_default_ini(), path: PathBuf::new() };
-        config.add_main_category("网络工具");
-        config.add_subcategory(1, "已解压绿色软件");
-        config.add_subcategory(1, "待解压软件包");
-        config
+        let mut ini = configparser::ini::Ini::new();
+        ini.set("Categories", "1", "网络工具");
+        ini.set("Categories", "count", "1");
+        ini.set("Subcategories", "1_1", "已解压绿色软件");
+        ini.set("Subcategories", "1_2", "待解压软件包");
+        Config { ini, path: PathBuf::new() }
     }
 
     fn test_added() -> AddedRecord {

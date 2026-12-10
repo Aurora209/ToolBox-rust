@@ -898,11 +898,9 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: The
                         menu.close_menu();
                     }
                     if menu.button("打开所在位置").clicked() {
-                        let _ = open::that(
-                            std::path::Path::new(&tool.path)
-                                .parent()
-                                .unwrap_or(std::path::Path::new(".")),
-                        );
+                        let target = tool.bundle_root.as_deref().map(std::path::Path::new)
+                            .unwrap_or_else(|| std::path::Path::new(&tool.path).parent().unwrap_or(std::path::Path::new(".")));
+                        let _ = open::that(target);
                         menu.close_menu();
                     }
                     menu.separator();
