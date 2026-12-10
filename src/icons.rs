@@ -3,7 +3,7 @@
 
 #[cfg(windows)]
 mod native {
-    use std::{ffi::{c_void, OsStr}, mem::size_of, os::windows::ffi::OsStrExt, ptr};
+    use std::{ffi::c_void, mem::size_of, os::windows::ffi::OsStrExt, ptr};
     use egui::ColorImage;
 
     type Handle = *mut c_void;
