@@ -1442,7 +1442,10 @@ fn smart_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
             } else if ui.button("管理分类").clicked() { app.show_category_settings = true; }
             if let Some(report) = &mut app.smart_report {
                 ui.separator();
-                ui.strong(format!("识别结果：{} 个文件", report.candidates.len()));
+                if let Some(layout) = &report.source_layout {
+                    ui.colored_label(p.icon, layout);
+                }
+                ui.strong(format!("识别结果：{} 个项目", report.candidates.len()));
                 if !report.errors.is_empty() {
                     egui::CollapsingHeader::new(format!("识别异常（{}）", report.errors.len())).show(ui, |ui| {
                         for error in &report.errors { ui.label(error); }
@@ -1479,16 +1482,26 @@ fn smart_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
                             }
                             ui.horizontal(|ui| {
                                 ui.label("目标分类");
-                                egui::ComboBox::from_id_salt("smart_destination")
+                                let preserve_form_group = item.suggestion.contains('/');
+                                let form_group = item.suggestion.rsplit('/').next().unwrap_or("").to_string();
+                                let target_options = if preserve_form_group {
+                                    categories.iter().filter(|category| !category.contains('/'))
+                                        .map(|category| format!("{}/{}", category, form_group)).collect::<Vec<_>>()
+                                } else {
+                                    categories.clone()
+                                };
+                                egui::ComboBox::from_id_salt(("smart_destination", item.path.clone()))
                                     .selected_text(if item.destination.is_empty() { "请选择" } else { &item.destination })
-                                    .width(220.0)
+                                    .width(250.0)
                                     .show_ui(ui, |ui| {
                                         ui.selectable_value(&mut item.destination, String::new(), "请选择");
-                                        if !categories.contains(&item.suggestion) {
+                                        if !target_options.contains(&item.suggestion) {
                                             let create_label = format!("＋ 确认入库时自动创建：{}", item.suggestion);
                                             ui.selectable_value(&mut item.destination, item.suggestion.clone(), create_label);
                                         }
-                                        for cat in &categories { ui.selectable_value(&mut item.destination, cat.clone(), cat); }
+                                        for category in &target_options {
+                                            ui.selectable_value(&mut item.destination, category.clone(), category);
+                                        }
                                     });
                             });
                             if item.kind.is_directory() {

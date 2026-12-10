@@ -53,6 +53,7 @@ pub struct Candidate {
 pub struct Report {
     pub candidates: Vec<Candidate>,
     pub errors: Vec<String>,
+    pub source_layout: Option<String>,
 }
 
 fn cleaned(value: &str) -> String {
@@ -386,8 +387,171 @@ fn inspect_bundle(dir: PathBuf, launchers: Vec<PathBuf>, installer: bool) -> Can
     }
 }
 
+
+fn find_child_directory(root: &Path, expected: &str) -> Option<PathBuf> {
+    std::fs::read_dir(root).ok()?.filter_map(Result::ok).find_map(|entry| {
+        let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+        if is_dir && entry.file_name().to_string_lossy().eq_ignore_ascii_case(expected) {
+            Some(entry.path())
+        } else {
+            None
+        }
+    })
+}
+
+fn is_green_software_root(root: &Path) -> Option<(PathBuf, PathBuf, PathBuf)> {
+    let name = root.file_name()?.to_string_lossy();
+    if !name.eq_ignore_ascii_case("绿色软件") {
+        return None;
+    }
+    Some((
+        find_child_directory(root, "exe运行")?,
+        find_child_directory(root, "压缩包")?,
+        find_child_directory(root, "已解压")?,
+    ))
+}
+
+fn recursive_launchers(root: &Path) -> Vec<PathBuf> {
+    let mut launchers = walkdir::WalkDir::new(root)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file() && is_launcher(entry.path()))
+        .map(|entry| entry.into_path())
+        .collect::<Vec<_>>();
+    launchers.sort_by_key(|path| {
+        let stem = path.file_stem().and_then(|value| value.to_str()).unwrap_or("").to_lowercase();
+        let folder = root.file_name().and_then(|value| value.to_str()).unwrap_or("").to_lowercase();
+        let setup = installer_clue(&stem);
+        (if stem == folder { 0 } else if !setup { 1 } else { 2 }, stem)
+    });
+    launchers
+}
+
+fn apply_green_layout_subcategory(candidate: &mut Candidate, source_group: &str) {
+    let subcategory = match candidate.kind {
+        CandidateKind::StandaloneExecutable => "独立运行程序",
+        CandidateKind::Installer => "安装程序",
+        CandidateKind::Archive => "待解压软件包",
+        CandidateKind::PortableBundle => "已解压绿色软件",
+        CandidateKind::InstallerBundle => "安装程序目录",
+        CandidateKind::Document => "文档资料",
+        CandidateKind::Other => "其他文件",
+    };
+    let main_category = if candidate.suggestion.trim().is_empty() {
+        "待分类"
+    } else {
+        candidate.suggestion.as_str()
+    };
+    candidate.suggestion = format!("{}/{}", main_category, subcategory);
+    candidate.source = format!("{} · 来源分组：{}", candidate.source, source_group);
+    candidate.reason = format!("{}；保留原始软件形态分组", candidate.reason);
+}
+
+fn inspect_green_directory(path: PathBuf, source_group: &str) -> Option<Candidate> {
+    let file_count = walkdir::WalkDir::new(&path)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file())
+        .count();
+    if file_count == 0 {
+        return None;
+    }
+    let launchers = recursive_launchers(&path);
+    let installer = launchers.first()
+        .map(|launcher| installer_clue(&launcher.file_stem().and_then(|value| value.to_str()).unwrap_or("")))
+        .unwrap_or(false);
+    let mut candidate = inspect_bundle(path, launchers, installer);
+    apply_green_layout_subcategory(&mut candidate, source_group);
+    Some(candidate)
+}
+
+fn inspect_green_file(path: PathBuf, source_group: &str) -> Option<Candidate> {
+    let ext = format!(".{}", path.extension().and_then(|value| value.to_str()).unwrap_or(""));
+    if !crate::model::is_supported_ext(&ext) {
+        return None;
+    }
+    let mut candidate = inspect(path);
+    apply_green_layout_subcategory(&mut candidate, source_group);
+    Some(candidate)
+}
+
+/// Special handling for F:\\绿色软件: its three first-level folders are source
+/// buckets, not a single software category. Every child directory is copied as a unit.
+fn scan_green_software_layout(root: &Path, report: &mut Report) -> bool {
+    let Some((exe_dir, archive_dir, extracted_dir)) = is_green_software_root(root) else {
+        return false;
+    };
+    report.source_layout = Some(
+        "已识别 F:\\绿色软件 结构：exe运行、压缩包、已解压。归档时会保留三种软件形态分组。".into()
+    );
+
+    let buckets = [
+        (exe_dir, "exe运行"),
+        (archive_dir, "压缩包"),
+        (extracted_dir, "已解压"),
+    ];
+    for (bucket, group) in buckets {
+        let entries = match std::fs::read_dir(&bucket) {
+            Ok(entries) => entries,
+            Err(error) => {
+                report.errors.push(format!("无法读取来源目录 {}：{}", bucket.display(), error));
+                continue;
+            }
+        };
+        for entry in entries {
+            match entry {
+                Ok(entry) => {
+                    let path = entry.path();
+                    match entry.file_type() {
+                        Ok(kind) if kind.is_symlink() => {
+                            report.errors.push(format!("跳过符号链接：{}", path.display()));
+                        }
+                        Ok(kind) if kind.is_dir() => {
+                            match inspect_green_directory(path.clone(), group) {
+                                Some(candidate) => report.candidates.push(candidate),
+                                None => report.errors.push(format!("目录没有可归档文件，已跳过：{}", path.display())),
+                            }
+                        }
+                        Ok(kind) if kind.is_file() => {
+                            if let Some(candidate) = inspect_green_file(path, group) {
+                                report.candidates.push(candidate);
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(error) => report.errors.push(format!("无法读取 {}：{}", path.display(), error)),
+                    }
+                }
+                Err(error) => report.errors.push(format!("读取目录项失败：{}", error)),
+            }
+        }
+    }
+
+    // Include supported loose files placed directly under the selected root, without
+    // flattening or absorbing the three named source buckets.
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                if let Some(candidate) = inspect_green_file(path, "根目录文件") {
+                    report.candidates.push(candidate);
+                }
+            }
+        }
+    }
+
+    report.candidates.sort_by(|a, b| a.path.cmp(&b.path));
+    true
+}
+
 pub fn scan(mut files: Vec<PathBuf>, folder: Option<PathBuf>) -> Report {
     let mut report = Report::default();
+    if let Some(folder) = folder.as_deref() {
+        if scan_green_software_layout(folder, &mut report) {
+            return report;
+        }
+    }
     let mut directories = Vec::new();
     if let Some(folder) = folder {
         for entry in walkdir::WalkDir::new(&folder).follow_links(false).into_iter() {
@@ -428,6 +592,79 @@ pub fn scan(mut files: Vec<PathBuf>, folder: Option<PathBuf>) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn green_software_root_keeps_exe_archives_and_extracted_bundles_separate() {
+        let temp = std::env::temp_dir().join(format!(
+            "toolbox-green-root-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let root = temp.join("绿色软件");
+        let exe = root.join("exe运行");
+        let archives = root.join("压缩包");
+        let extracted = root.join("已解压");
+        std::fs::create_dir_all(&exe).unwrap();
+        std::fs::create_dir_all(&archives).unwrap();
+        std::fs::create_dir_all(&extracted).unwrap();
+
+        let checker = exe.join("checker-win-x64.exe");
+        let rename = exe.join("文件批量重命名.exe");
+        let archive = archives.join("BCompare.zip");
+        std::fs::write(&checker, b"checker").unwrap();
+        std::fs::write(&rename, b"rename").unwrap();
+        std::fs::write(&archive, b"archive").unwrap();
+
+        let package_dir = archives.join("DG1342");
+        std::fs::create_dir_all(package_dir.join("Data")).unwrap();
+        std::fs::write(package_dir.join("setup.exe"), b"setup").unwrap();
+        std::fs::write(package_dir.join("Data").join("config.dat"), b"data").unwrap();
+
+        let winscp = extracted.join("WinSCP");
+        std::fs::create_dir_all(winscp.join("Data")).unwrap();
+        std::fs::write(winscp.join("WinSCP.exe"), b"launcher").unwrap();
+        std::fs::write(winscp.join("WinSCP.dll"), b"dependency").unwrap();
+        std::fs::write(winscp.join("Data").join("settings.xml"), b"settings").unwrap();
+
+        let flashfxp = extracted.join("FlashFXP");
+        std::fs::create_dir_all(flashfxp.join("App")).unwrap();
+        std::fs::create_dir_all(flashfxp.join("Data")).unwrap();
+        std::fs::write(flashfxp.join("App").join("FlashFXP.exe"), b"launcher").unwrap();
+        std::fs::write(flashfxp.join("App").join("runtime.dll"), b"dependency").unwrap();
+        std::fs::write(flashfxp.join("Data").join("settings.ini"), b"settings").unwrap();
+
+        let report = scan(Vec::new(), Some(root.clone()));
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(report.source_layout.is_some());
+        assert_eq!(report.candidates.len(), 5);
+
+        let find = |path: &Path| report.candidates.iter().find(|item| item.path == path).unwrap();
+        assert_eq!(find(&checker).kind, CandidateKind::StandaloneExecutable);
+        assert!(find(&checker).suggestion.ends_with("/独立运行程序"));
+        assert_eq!(find(&archive).kind, CandidateKind::Archive);
+        assert!(find(&archive).suggestion.ends_with("/待解压软件包"));
+
+        let package = find(&package_dir);
+        assert_eq!(package.kind, CandidateKind::InstallerBundle);
+        assert!(package.suggestion.ends_with("/安装程序目录"));
+        assert_eq!(package.file_count, 2);
+
+        let portable = find(&winscp);
+        assert_eq!(portable.kind, CandidateKind::PortableBundle);
+        assert!(portable.suggestion.ends_with("/已解压绿色软件"));
+        assert_eq!(portable.file_count, 3);
+        assert!(portable.primary_launcher.as_ref().unwrap().ends_with("WinSCP.exe"));
+
+        let nested = find(&flashfxp);
+        assert_eq!(nested.kind, CandidateKind::PortableBundle);
+        assert!(nested.suggestion.ends_with("/已解压绿色软件"));
+        assert_eq!(nested.file_count, 3);
+        assert!(nested.primary_launcher.as_ref().unwrap().ends_with("FlashFXP.exe"));
+
+        assert!(!report.candidates.iter().any(|item| item.path == winscp.join("WinSCP.exe")));
+        assert!(!report.candidates.iter().any(|item| item.path == flashfxp.join("App").join("FlashFXP.exe")));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
     #[test]
     fn folder_scan_recurses_into_nested_directories_and_filters_extensions() {
         let dir = std::env::temp_dir().join(format!(
