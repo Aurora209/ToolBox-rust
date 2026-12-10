@@ -1,9 +1,42 @@
 //! Read-only local file identification. Categories are suggestions, not security verdicts.
 use std::path::{Path, PathBuf};
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CandidateKind {
+    StandaloneExecutable,
+    Installer,
+    Archive,
+    PortableBundle,
+    InstallerBundle,
+    Document,
+    Other,
+}
+
+impl CandidateKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::StandaloneExecutable => "独立 EXE · 可直接运行",
+            Self::Installer => "安装程序 · 需要安装",
+            Self::Archive => "压缩包 · 需要解压",
+            Self::PortableBundle => "已解压绿色软件 · 整目录保留",
+            Self::InstallerBundle => "安装程序目录 · 整目录保留",
+            Self::Document => "文档资料",
+            Self::Other => "其他文件",
+        }
+    }
+
+    pub fn is_directory(self) -> bool {
+        matches!(self, Self::PortableBundle | Self::InstallerBundle)
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct Candidate {
     pub path: PathBuf,
+    pub kind: CandidateKind,
+    pub primary_launcher: Option<PathBuf>,
+    pub file_count: usize,
+    pub total_size: u64,
     pub name: String,
     pub publisher: String,
     pub description: String,
@@ -94,10 +127,13 @@ pub fn inspect(path: PathBuf) -> Candidate {
     let (suggestion, reason) = classify(&evidence, &ext);
     let name = identified_name.clone().unwrap_or_else(|| stem.clone());
     let version = crate::model::read_file_version(&path).unwrap_or_default();
+    let kind = classify_file_kind(&path, &fields);
+    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     Candidate {
-        path, name, publisher: cleaned(&fields.publisher), description: cleaned(&fields.description),
-        version: version,
-        source, suggestion, reason, destination: String::new(),
+        primary_launcher: if ext == ".exe" || ext == ".bat" || ext == ".cmd" || ext == ".lnk" { Some(path.clone()) } else { None },
+        path, kind, file_count: 1, total_size: size,
+        name, publisher: cleaned(&fields.publisher), description: cleaned(&fields.description),
+        version, source, suggestion, reason, destination: String::new(),
         selected: false, use_name: identified_name.is_some(),
     }
 }
@@ -166,23 +202,164 @@ fn pe_strings(path: &Path) -> Option<Metadata> {
     Some(Metadata { name: field("ProductName"), publisher: field("CompanyName"), description: field("FileDescription") })
 }
 
+fn classify_file_kind(path: &Path, fields: &Metadata) -> CandidateKind {
+    let ext = path.extension().and_then(|v| v.to_str()).unwrap_or("").to_ascii_lowercase();
+    if matches!(ext.as_str(), "zip" | "rar" | "7z" | "tar" | "gz" | "bz2" | "xz") {
+        CandidateKind::Archive
+    } else if ext == "msi" || installer_clue(&path.to_string_lossy()) || installer_clue(&fields.description) {
+        CandidateKind::Installer
+    } else if ext == "exe" || ext == "bat" || ext == "cmd" || ext == "lnk" {
+        CandidateKind::StandaloneExecutable
+    } else if crate::model::get_file_type_category(&format!(".{}", ext)) == "文档" {
+        CandidateKind::Document
+    } else {
+        CandidateKind::Other
+    }
+}
+
+fn installer_clue(value: &str) -> bool {
+    let s = value.to_lowercase();
+    ["setup", "installer", "install", "bootstrap", "unins", "安装程序", "安装包"]
+        .iter().any(|key| s.contains(key))
+}
+
+fn is_launcher(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str())
+        .map(|e| matches!(e.to_ascii_lowercase().as_str(), "exe" | "bat" | "cmd" | "lnk"))
+        .unwrap_or(false)
+}
+
+fn has_direct_launcher(dir: &Path) -> bool {
+    std::fs::read_dir(dir).ok().into_iter().flatten().flatten()
+        .any(|entry| entry.file_type().map(|t| t.is_file()).unwrap_or(false) && is_launcher(&entry.path()))
+}
+
+fn support_directory(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    ["app", "data", "config", "configs", "plugins", "plugin", "locales",
+     "resources", "platforms", "lib", "libs", "runtime", "runtimes",
+     "portable", "_internal", "qt", "themes", "translations"]
+        .iter().any(|marker| name == *marker || name.starts_with(&format!("{}.", marker)))
+}
+
+/// Only treat a directory as one app bundle when a launcher and companion
+/// assets belong together. A folder containing several unrelated EXEs is a collection.
+fn inspectable_bundle(dir: &Path) -> Option<(Vec<PathBuf>, bool)> {
+    let mut launchers = Vec::new();
+    let mut child_dirs = Vec::new();
+    let mut companion_files = 0usize;
+    for entry in std::fs::read_dir(dir).ok()? {
+        let entry = entry.ok()?;
+        let kind = entry.file_type().ok()?;
+        if kind.is_symlink() { continue; }
+        if kind.is_dir() {
+            child_dirs.push(entry.path());
+        } else if kind.is_file() {
+            if is_launcher(&entry.path()) { launchers.push(entry.path()); }
+            else { companion_files += 1; }
+        }
+    }
+    if launchers.is_empty() { return None; }
+
+    let nested_apps = child_dirs.iter().filter(|path| has_direct_launcher(path)).count();
+    if nested_apps > 0 { return None; }
+
+    let support_dirs = child_dirs.iter().filter(|path| {
+        path.file_name().and_then(|n| n.to_str()).map(support_directory).unwrap_or(false)
+    }).count();
+
+    let has_companions = companion_files > 0 || support_dirs > 0
+        || (launchers.len() == 1 && child_dirs.len() == 1);
+    if !has_companions { return None; }
+
+    launchers.sort_by_key(|path| {
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+        let folder = dir.file_name().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+        let setup = installer_clue(&stem);
+        (if stem == folder { 0 } else if !setup { 1 } else { 2 }, stem)
+    });
+    let installer = launchers.first().map(|p| installer_clue(&p.to_string_lossy())).unwrap_or(false);
+    Some((launchers, installer))
+}
+
+fn inspect_bundle(dir: PathBuf, launchers: Vec<PathBuf>, installer: bool) -> Candidate {
+    let primary = launchers.first().cloned();
+    let mut metadata = Metadata::default();
+    if let Some(path) = &primary {
+        let ext = format!(".{}", path.extension().and_then(|e| e.to_str()).unwrap_or(""));
+        if ext.eq_ignore_ascii_case(".exe") || ext.eq_ignore_ascii_case(".msi") {
+            metadata = platform_metadata(path, &ext);
+        }
+    }
+    let folder_name = cleaned(&dir.file_name().unwrap_or_default().to_string_lossy());
+    let identified = [&metadata.name, &metadata.description].into_iter()
+        .find(|s| meaningful(s)).map(|s| cleaned(s));
+    let name = identified.clone().unwrap_or_else(|| folder_name.clone());
+
+    let mut count = 0usize;
+    let mut size = 0u64;
+    let mut evidence_names = Vec::new();
+    for entry in walkdir::WalkDir::new(&dir).follow_links(false).into_iter().skip(1) {
+        match entry {
+            Ok(entry) if entry.file_type().is_file() => {
+                count += 1;
+                size = size.saturating_add(entry.metadata().map(|m| m.len()).unwrap_or(0));
+                if is_launcher(entry.path()) {
+                    evidence_names.push(entry.file_name().to_string_lossy().into_owned());
+                }
+            }
+            Ok(_) => {}
+            Err(_) => {}
+        }
+    }
+    let evidence = format!("{} {} {} {}", metadata.name, metadata.description, folder_name, evidence_names.join(" "));
+    let (suggestion, reason) = classify(&evidence, "");
+    Candidate {
+        path: dir,
+        kind: if installer { CandidateKind::InstallerBundle } else { CandidateKind::PortableBundle },
+        primary_launcher: primary.clone(),
+        file_count: count,
+        total_size: size,
+        name,
+        publisher: cleaned(&metadata.publisher),
+        description: cleaned(&metadata.description),
+        version: primary.as_ref().and_then(|p| crate::model::read_file_version(p)).unwrap_or_default(),
+        source: "目录结构识别：启动程序及其配套文件".into(),
+        suggestion,
+        reason,
+        destination: String::new(),
+        selected: false,
+        use_name: identified.is_some(),
+    }
+}
+
 pub fn scan(mut files: Vec<PathBuf>, folder: Option<PathBuf>) -> Report {
     let mut report = Report::default();
+    let mut directories = Vec::new();
     if let Some(folder) = folder {
-        // Recursively inspect the selected directory and all nested folders.
-        // Do not follow symlinks: the scan must stay within the folder the user selected.
         for entry in walkdir::WalkDir::new(&folder).follow_links(false).into_iter() {
             match entry {
-                Ok(entry) if entry.depth() > 0 && entry.file_type().is_file() => {
-                    files.push(entry.into_path());
-                }
-                Ok(_) => {}
+                Ok(entry) if entry.file_type().is_dir() => directories.push(entry.into_path()),
+                Ok(entry) if entry.file_type().is_file() => files.push(entry.into_path()),
+                Ok(_) => {},
                 Err(error) => report.errors.push(error.to_string()),
             }
         }
     }
-    files.sort(); files.dedup();
+    directories.sort_by_key(|path| path.components().count());
+    let mut bundle_roots: Vec<PathBuf> = Vec::new();
+    for dir in directories {
+        if bundle_roots.iter().any(|root| dir.starts_with(root)) { continue; }
+        if let Some((launchers, installer)) = inspectable_bundle(&dir) {
+            bundle_roots.push(dir.clone());
+            report.candidates.push(inspect_bundle(dir, launchers, installer));
+        }
+    }
+
+    files.sort();
+    files.dedup();
     for path in files {
+        if bundle_roots.iter().any(|root| path.starts_with(root)) { continue; }
         let ext = format!(".{}", path.extension().and_then(|v| v.to_str()).unwrap_or(""));
         if !crate::model::is_supported_ext(&ext) { continue; }
         match std::fs::symlink_metadata(&path) {
@@ -191,6 +368,7 @@ pub fn scan(mut files: Vec<PathBuf>, folder: Option<PathBuf>) -> Report {
             Err(e) => report.errors.push(format!("{}: {}", path.display(), e)),
         }
     }
+    report.candidates.sort_by(|a,b| a.path.cmp(&b.path));
     report
 }
 
@@ -228,6 +406,40 @@ mod tests {
     }
 
     #[test]
+    fn portable_bundle_is_one_candidate_and_preserves_companion_tree() {
+        let dir = std::env::temp_dir().join(format!("toolbox-portable-{}-{}",
+            std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let root = dir.join("Downloads");
+        let app = root.join("WinSCP");
+        std::fs::create_dir_all(app.join("Data")).unwrap();
+        std::fs::write(app.join("WinSCP.exe"), b"launcher").unwrap();
+        std::fs::write(app.join("WinSCP.ini"), b"settings").unwrap();
+        std::fs::write(app.join("WinSCP.dll"), b"dependency").unwrap();
+        std::fs::write(app.join("Data").join("settings.xml"), b"portable data").unwrap();
+        let report = scan(Vec::new(), Some(root.clone()));
+        assert_eq!(report.candidates.len(), 1);
+        let item = &report.candidates[0];
+        assert_eq!(item.kind, CandidateKind::PortableBundle);
+        assert_eq!(item.file_count, 4);
+        assert_eq!(item.primary_launcher.as_deref(), Some(app.join("WinSCP.exe").as_path()));
+        assert!(item.path.join("Data").join("settings.xml").is_file());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn folder_with_unrelated_standalone_exes_is_not_grouped() {
+        let dir = std::env::temp_dir().join(format!("toolbox-standalone-{}-{}",
+            std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("checker.exe"), b"one").unwrap();
+        std::fs::write(dir.join("rename.exe"), b"two").unwrap();
+        let report = scan(Vec::new(), Some(dir.clone()));
+        assert_eq!(report.candidates.len(), 2);
+        assert!(report.candidates.iter().all(|item| item.kind == CandidateKind::StandaloneExecutable));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn rules_classify_known_products_not_generic_installers() {
         assert_eq!(classify("RustDesk setup", ".exe").0, "网络工具");
         assert_eq!(classify("7-Zip", ".exe").0, "压缩解压");
@@ -235,5 +447,8 @@ mod tests {
         assert_eq!(classify("RustDesk and Photoshop", ".zip").0, "");
         assert_eq!(classify("notes", ".pdf").0, "文档资料");
         assert!(!meaningful("Setup"));
+        assert_eq!(classify_file_kind(Path::new("setup.exe"), &Metadata::default()), CandidateKind::Installer);
+        assert_eq!(classify_file_kind(Path::new("tool.exe"), &Metadata::default()), CandidateKind::StandaloneExecutable);
+        assert_eq!(classify_file_kind(Path::new("tool.zip"), &Metadata::default()), CandidateKind::Archive);
     }
 }

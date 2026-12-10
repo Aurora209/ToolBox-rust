@@ -33,90 +33,12 @@ pub fn scan_directory(
     config: &Config,
     added_record: &AddedRecord,
 ) -> Vec<Tool> {
-    let mut tools = Vec::new();
-    let supported = supported_exts();
-
-    if !dir.exists() {
-        return tools;
+    // A portable app is stored as a directory below its category. Scan that
+    // category recursively so its launcher remains visible after whole-folder import.
+    let mut tools = scan_all(dir, config, added_record);
+    for tool in &mut tools {
+        tool.category = category_name.to_string();
     }
-
-    let entries = match fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => return tools,
-    };
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_lowercase();
-
-        if !supported.iter().any(|s| s == &format!(".{}", ext.trim_start_matches('.'))) {
-            continue;
-        }
-
-        let full_ext = format!(".{}", ext);
-        let file_name = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("unknown")
-            .to_string();
-
-        // 获取自定义名称
-        let custom_name = config
-            .get_tool_name(&path.to_string_lossy())
-            .unwrap_or(file_name.clone());
-
-        // 获取备注
-        let note = config
-            .get_tool_note(&path.to_string_lossy())
-            .unwrap_or_default();
-
-        // Prefer the recorded import time. For files placed in Storage manually
-        // or predating the import ledger, fall back to the filesystem creation time.
-        let path_str = path.to_string_lossy().to_string();
-        let added = added_record.lookup(&path_str, config);
-        let metadata = entry.metadata().ok();
-        // Read the current file resource first so replacing/updating an EXE
-        // in-place cannot leave a stale version from its original import record.
-        let (version, version_source) = choose_version(
-            crate::model::read_file_version(&path),
-            config.get_manual_version(&path_str),
-            added.map(|rec| rec.version.clone()),
-        );
-        let add_time = added
-            .map(|rec| rec.add_time.clone())
-            .filter(|value| !value.trim().is_empty())
-            .or_else(|| metadata.as_ref().and_then(|m| m.created().ok())
-                .map(|time| chrono::DateTime::<chrono::Local>::from(time)
-                    .format("%Y-%m-%d %H:%M:%S").to_string()))
-            .unwrap_or_default();
-
-        let size = metadata
-            .as_ref()
-            .map(|m| crate::model::format_size(m.len()))
-            .unwrap_or_else(|| "未知".into());
-
-        tools.push(Tool {
-            name: custom_name,
-            path: path_str,
-            ext: full_ext.clone(),
-            type_category: crate::model::get_file_type_category(&full_ext).to_string(),
-            size,
-            category: category_name.to_string(),
-            note,
-            version,
-            version_source,
-            add_time,
-        });
-    }
-
-    tools.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     tools
 }
 
@@ -127,7 +49,7 @@ pub fn scan_all(
     added_record: &AddedRecord,
 ) -> Vec<Tool> {
     let mut tools = Vec::new();
-    let walk = walkdir::WalkDir::new(storage);
+    let walk = walkdir::WalkDir::new(storage).follow_links(false);
     for entry in walk.follow_links(true).into_iter().filter_map(|e| e.ok()) {
         if !entry.file_type().is_file() {
             continue;

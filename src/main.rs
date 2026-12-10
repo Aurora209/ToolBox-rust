@@ -348,12 +348,62 @@ impl App {
         result
     }
 
+    fn import_smart_bundle(&mut self, item: &smart::Candidate) -> Result<String, String> {
+        if !item.path.is_dir() || !item.kind.is_directory() {
+            return Err("该项目不是完整软件目录。".into());
+        }
+        let source = item.path.canonicalize().map_err(|e| format!("无法确认源目录：{}", e))?;
+        let storage = self.storage_path.canonicalize().map_err(|e| format!("无法确认工具库：{}", e))?;
+        if source.starts_with(&storage) {
+            return Err("源目录已经位于工具库内，不能重复导入。".into());
+        }
+        let target_dir = self.current_scan_dir();
+        std::fs::create_dir_all(&target_dir).map_err(|e| format!("无法创建分类目录：{}", e))?;
+        let target = scanner::move_file_to_category(
+            &item.path.to_string_lossy(),
+            &target_dir,
+            &DragAction::Copy,
+            &self.config,
+            &mut self.added_record,
+        ).map_err(|e| format!("整目录复制失败：{}", e))?;
+
+        let launcher = item.primary_launcher.as_ref()
+            .and_then(|path| path.strip_prefix(&item.path).ok())
+            .map(|relative| target.join(relative));
+        if let Some(launcher) = launcher.filter(|path| path.is_file()) {
+            let launcher_text = launcher.to_string_lossy().to_string();
+            if item.use_name && !item.name.trim().is_empty() {
+                self.config.set_tool_name(&launcher_text, &item.name);
+            }
+            let version = model::read_file_version(&launcher).unwrap_or_else(|| item.version.clone());
+            let category = self.selected_category.clone().unwrap_or_default();
+            self.added_record.record_added(
+                &mut self.config, &launcher_text,
+                launcher.file_stem().and_then(|s| s.to_str()).unwrap_or(&item.name),
+                &category, "", &version,
+            );
+        }
+        self.config.save().map_err(|e| format!("目录已复制，但保存软件信息失败：{}", e))?;
+        self.request_duplicate_scan(false);
+        self.refresh_tools();
+        Ok(format!(
+            "已整体复制目录「{}」，保留内部 {} 个文件及原有相对路径；目录内文件仍会参与全库重复检测。",
+            target.file_name().and_then(|n| n.to_str()).unwrap_or("软件目录"),
+            item.file_count
+        ))
+    }
+
     pub fn import_smart_selection(&mut self) {
         let categories = self.smart_categories();
-        let Some(report) = &self.smart_report else { return; };
-        let mut groups: std::collections::BTreeMap<String, Vec<(String, String)>> = std::collections::BTreeMap::new();
+        let selected = self.smart_report.as_ref()
+            .map(|report| report.candidates.iter().filter(|item| item.selected).cloned().collect::<Vec<_>>())
+            .unwrap_or_default();
         let mut results = Vec::new();
-        for item in report.candidates.iter().filter(|c| c.selected) {
+        let previous = (self.selected_category.clone(), self.showing_all, self.drag_action);
+        self.drag_action = DragAction::Copy;
+        let mut file_groups: std::collections::BTreeMap<String, Vec<(String, String)>> = std::collections::BTreeMap::new();
+
+        for item in selected {
             if !categories.contains(&item.destination) {
                 results.push(format!("未选择有效目标分类：{}", item.path.display()));
                 continue;
@@ -364,12 +414,21 @@ impl App {
                 results.push(format!("文件已在工具库中或路径无法核验，未整理：{}", item.path.display()));
                 continue;
             }
-            groups.entry(item.destination.clone()).or_default().push((item.path.to_string_lossy().into_owned(),
-                if item.use_name { item.name.clone() } else { String::new() }));
+            self.selected_category = Some(item.destination.clone());
+            self.showing_all = false;
+            if item.kind.is_directory() {
+                match self.import_smart_bundle(&item) {
+                    Ok(message) => results.push(format!("{}：{}", item.destination, message)),
+                    Err(error) => results.push(format!("{}：{}", item.path.display(), error)),
+                }
+            } else {
+                file_groups.entry(item.destination.clone()).or_default().push((
+                    item.path.to_string_lossy().into_owned(),
+                    if item.use_name { item.name.clone() } else { String::new() },
+                ));
+            }
         }
-        let previous = (self.selected_category.clone(), self.showing_all, self.drag_action);
-        self.drag_action = DragAction::Copy;
-        for (category, entries) in groups {
+        for (category, entries) in file_groups {
             self.selected_category = Some(category.clone());
             self.showing_all = false;
             let files = entries.iter().map(|(path, _)| path.clone()).collect();
@@ -386,7 +445,7 @@ impl App {
         if let Some(report) = &mut self.smart_report {
             for item in &mut report.candidates { item.selected = false; }
         }
-        self.status_msg = "智能分类导入已结束，请查看结果。".into();
+        self.status_msg = "智能分类整理完成，请查看结果；绿色软件目录已整体保留。".into();
     }
 
     pub fn duplicate_group(&self, path: &str) -> Option<&duplicates::DuplicateGroup> {

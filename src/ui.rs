@@ -1456,7 +1456,19 @@ fn smart_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
                                 ui.checkbox(&mut item.selected, "");
                                 ui.strong(&item.name);
                             });
+                            ui.label(egui::RichText::new(item.kind.label()).strong().color(p.icon));
                             ui.label(egui::RichText::new(item.path.to_string_lossy().as_ref()).size(11.0).color(p.text_secondary));
+                            if item.kind.is_directory() {
+                                ui.label(format!("整目录保留：{} 个文件 · {}", item.file_count, crate::model::format_size(item.total_size)));
+                                if let Some(launcher) = &item.primary_launcher {
+                                    ui.label(format!("主启动程序：{}", launcher.strip_prefix(&item.path).unwrap_or(launcher).display()));
+                                }
+                                ui.label(egui::RichText::new("确认后会复制整个目录，包含 DLL、配置、插件、资源和数据文件，不会拆散。").size(11.0).color(p.text_secondary));
+                            } else if item.kind == smart::CandidateKind::Archive {
+                                ui.label(format!("压缩包文件：{}", crate::model::format_size(item.total_size)));
+                            } else {
+                                ui.label(format!("单文件：{}", crate::model::format_size(item.total_size)));
+                            }
                             ui.label(format!("名称来源：{}", item.source));
                             if !item.publisher.is_empty() { ui.label(format!("发布者字段：{}", item.publisher)); }
                             if !item.description.is_empty() { ui.label(format!("描述：{}", item.description)); }
@@ -1472,7 +1484,11 @@ fn smart_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
                                         for cat in &categories { ui.selectable_value(&mut item.destination, cat.clone(), cat); }
                                     });
                             });
-                            ui.checkbox(&mut item.use_name, "使用下方名称作为入库显示名称");
+                            ui.checkbox(&mut item.use_name, if item.kind.is_directory() {
+                                "将识别名称用于主启动程序显示名称"
+                            } else {
+                                "使用下方名称作为入库显示名称"
+                            });
                             if item.use_name {
                                 ui.text_edit_singleline(&mut item.name);
                             }
