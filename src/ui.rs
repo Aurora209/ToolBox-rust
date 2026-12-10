@@ -80,7 +80,8 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                 }
             });
             ui.add_space(4.0);
-            let category_scroll_height = (ui.available_height() - 260.0).max(120.0);
+            // Keep the tree independently scrollable while reserving only the fixed management footer.
+            let category_scroll_height = (ui.available_height() - 220.0).max(160.0);
             egui::ScrollArea::vertical()
                 .id_salt("sidebar_category_tree")
                 .max_height(category_scroll_height)
@@ -100,7 +101,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
 
                             ui.horizontal(|ui| {
                                 let arrow = if collapsed { "▸" } else { "▾" };
-                                if ui.small_button(arrow)
+                                if ui.add_sized([22.0, 30.0], egui::Button::new(egui::RichText::new(arrow).size(15.0)).frame(false))
                                     .on_hover_text(if collapsed { "展开此分类" } else { "折叠此分类" })
                                     .clicked()
                                 {
@@ -153,6 +154,11 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             ui.label(egui::RichText::new("管理").size(11.0).color(palette.text_secondary).strong());
             if nav_action(ui, "分类设置", "folder", false, palette).clicked() { app.show_category_settings = true; }
             if nav_action(ui, "工具记录", "clock", false, palette).clicked() { app.show_tools_record = true; }
+            if nav_action(ui, "文件指纹校验", "shield", false, palette).clicked() {
+                if let Some(path) = rfd::FileDialog::new().set_title("选择需要计算指纹的文件").pick_file() {
+                    app.open_file_properties(path);
+                }
+            }
             if nav_action(ui, "压缩包管理", "archive", false, palette).clicked() { app.show_archive_manager = true; }
             if nav_action(ui, "智能分类整理", "folder", false, palette).clicked() { app.show_smart = true; }
             if nav_action(ui, "自动记录设置", "sliders", false, palette).clicked() { app.show_auto_record_settings = true; }
@@ -511,6 +517,45 @@ fn icon_tile(ui: &mut egui::Ui, icon: &str, p: ThemePalette, size: f32) {
     draw_icon(ui.painter(),rect.center(),size*0.48,icon,p.icon);
 }
 
+fn tool_icon_tile(ui: &mut egui::Ui, ctx: &egui::Context, tool: &Tool, p: ThemePalette, size: f32) {
+    use std::hash::{Hash, Hasher};
+    let path = std::path::Path::new(&tool.path);
+    let stamp = std::fs::metadata(path).ok().map(|m| {
+        (m.len(), m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0))
+    }).unwrap_or_default();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    tool.path.hash(&mut hasher);
+    stamp.hash(&mut hasher);
+    let cache_id = egui::Id::new(("native_tool_icon", hasher.finish()));
+    let cached = ctx.data(|data| data.get_temp::<egui::TextureHandle>(cache_id));
+    let texture = cached.or_else(|| {
+        let image = crate::icons::load_native_icon(path)?;
+        let texture = ctx.load_texture(
+            format!("native-tool-icon-{:x}", hasher.finish()),
+            image,
+            egui::TextureOptions::LINEAR,
+        );
+        ctx.data_mut(|data| data.insert_temp(cache_id, texture.clone()));
+        Some(texture)
+    });
+
+    if let Some(texture) = texture {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+        ui.painter().rect_filled(rect, egui::Rounding::same(size * 0.22), p.tint);
+        ui.painter().image(
+            texture.id(), rect.shrink(size * 0.08),
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+    } else {
+        let fallback = if tool.type_category == "绿色软件目录" || tool.type_category == "文档" { "folder" }
+            else if tool.type_category == "压缩包" { "archive" }
+            else if tool.type_category == "快捷方式" { "link" }
+            else { "grid" };
+        icon_tile(ui, fallback, p, size);
+    }
+}
+
 fn metric_card(ui: &mut egui::Ui, title: &str, value: &str, hint: &str, icon: &str, p: ThemePalette) {
     egui::Frame::group(ui.style()).fill(p.card)
         .rounding(egui::Rounding::same(12.0))
@@ -580,16 +625,7 @@ fn tool_card(
                 });
             });
             ui.vertical_centered(|ui| {
-                icon_tile(
-                    ui,
-                    if tool.type_category == "绿色软件目录" { "folder" }
-                    else if tool.type_category == "压缩包" { "archive" }
-                    else if tool.type_category == "快捷方式" { "link" }
-                    else if tool.type_category == "文档" { "folder" }
-                    else { "grid" },
-                    palette,
-                    icon_size,
-                );
+                tool_icon_tile(ui, ctx, tool, palette, icon_size);
                 ui.add_space(5.0);
                 ui.add(egui::Label::new(egui::RichText::new(&tool.name).strong().color(palette.text)).truncate())
                     .on_hover_text(&tool.name);
