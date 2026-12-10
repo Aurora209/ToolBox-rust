@@ -1463,7 +1463,7 @@ fn smart_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
                                 if let Some(launcher) = &item.primary_launcher {
                                     ui.label(format!("主启动程序：{}", launcher.strip_prefix(&item.path).unwrap_or(launcher).display()));
                                 }
-                                ui.label(egui::RichText::new("确认后会复制整个目录，包含 DLL、配置、插件、资源和数据文件，不会拆散。").size(11.0).color(p.text_secondary));
+                                ui.label(egui::RichText::new("确认后会复制整个目录，包含 DLL、配置、插件、资源和数据文件，不会拆散。复制后参与全库重复扫描，不会在复制前拆分跳过目录组件。").size(11.0).color(p.text_secondary));
                             } else if item.kind == smart::CandidateKind::Archive {
                                 ui.label(format!("压缩包文件：{}", crate::model::format_size(item.total_size)));
                             } else {
