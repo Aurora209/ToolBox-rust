@@ -1464,7 +1464,7 @@ fn smart_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
                                     ui.label(format!("主启动程序：{}", launcher.strip_prefix(&item.path).unwrap_or(launcher).display()));
                                 }
                                 ui.label(egui::RichText::new("确认后会复制整个目录，包含 DLL、配置、插件、资源和数据文件，不会拆散。复制后参与全库重复扫描，不会在复制前拆分跳过目录组件。").size(11.0).color(p.text_secondary));
-                            } else if item.kind == smart::CandidateKind::Archive {
+                            } else if item.kind == crate::smart::CandidateKind::Archive {
                                 ui.label(format!("压缩包文件：{}", crate::model::format_size(item.total_size)));
                             } else {
                                 ui.label(format!("单文件：{}", crate::model::format_size(item.total_size)));
@@ -1488,15 +1488,15 @@ fn smart_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
                                 egui::ComboBox::from_id_salt(("bundle_kind", i))
                                     .selected_text(item.kind.label())
                                     .show_ui(ui, |ui| {
-                                        ui.selectable_value(&mut item.kind, smart::CandidateKind::PortableBundle, "已解压绿色软件目录");
-                                        ui.selectable_value(&mut item.kind, smart::CandidateKind::InstallerBundle, "安装程序目录");
+                                        ui.selectable_value(&mut item.kind, crate::smart::CandidateKind::PortableBundle, "已解压绿色软件目录");
+                                        ui.selectable_value(&mut item.kind, crate::smart::CandidateKind::InstallerBundle, "安装程序目录");
                                     });
                             } else if item.path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("exe")).unwrap_or(false) {
                                 egui::ComboBox::from_id_salt(("file_kind", i))
                                     .selected_text(item.kind.label())
                                     .show_ui(ui, |ui| {
-                                        ui.selectable_value(&mut item.kind, smart::CandidateKind::StandaloneExecutable, "独立 EXE · 可直接运行");
-                                        ui.selectable_value(&mut item.kind, smart::CandidateKind::Installer, "安装程序 EXE · 需要安装");
+                                        ui.selectable_value(&mut item.kind, crate::smart::CandidateKind::StandaloneExecutable, "独立 EXE · 可直接运行");
+                                        ui.selectable_value(&mut item.kind, crate::smart::CandidateKind::Installer, "安装程序 EXE · 需要安装");
                                     });
                             }
                             ui.checkbox(&mut item.use_name, if item.kind.is_directory() {
@@ -1621,7 +1621,7 @@ fn file_properties_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
                         }
                     });
                 }
-            } else if !matches!((path.canonicalize(), app.storage_path.canonicalize()), (Ok(file), Ok(root)) if file.starts_with(root))
+            } else if !matches!((path.canonicalize(), app.storage_path.canonicalize()), (Ok(file), Ok(root)) if file.starts_with(&root))
                 || !path.extension().and_then(|e| e.to_str()).map(|e| crate::model::is_supported_ext(&format!(".{}", e))).unwrap_or(false) {
                 ui.label("此文件不在当前工具库有效扫描范围内；可以计算完整性校验值。");
             } else if let Some(report) = &app.duplicate_report {
