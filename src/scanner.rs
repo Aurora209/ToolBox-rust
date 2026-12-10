@@ -4,11 +4,6 @@ use crate::model::{Tool, VersionSource};
 use crate::config::Config;
 use crate::record::AddedRecord;
 
-use std::path::Path;
-use std::fs;
-use crate::model::{Tool, VersionSource};
-use crate::config::Config;
-use crate::record::AddedRecord;
 
 fn choose_version(embedded: Option<String>, manual: Option<String>, historical: Option<String>) -> (String, VersionSource) {
     for (value, source) in [(embedded, VersionSource::Embedded), (manual, VersionSource::Manual), (historical, VersionSource::Historical)] {
