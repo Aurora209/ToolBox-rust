@@ -64,34 +64,74 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             ui.add_space(10.0);
             ui.label(egui::RichText::new("分类").size(11.0).color(palette.text_secondary).strong());
             ui.add_space(4.0);
-            let categories = app.config.get_categories();
-            if categories.is_empty() {
-                ui.label(egui::RichText::new("暂无分类").color(palette.text_secondary).size(12.0));
-                if primary_button(ui, "＋ 添加分类", palette).clicked() {
-                    app.show_category_settings = true;
-                }
-            } else {
-                for (i, cat) in categories.iter().enumerate() {
-                    let selected = app.selected_category.as_deref() == Some(cat.as_str()) && !app.showing_all;
-                    nav_button(ui, cat, "folder", selected, palette, || {
-                        app.showing_all = false;
-                        app.selected_category = Some(cat.clone());
-                        app.refresh_tools();
-                    });
-                    for sub in app.config.get_subcategories((i + 1) as i64) {
-                        let full = format!("{}/{}", cat, sub);
-                        let selected = app.selected_category.as_deref() == Some(full.as_str()) && !app.showing_all;
-                        nav_sub_button(ui, &sub, selected, palette, || {
-                            app.showing_all = false;
-                            app.selected_category = Some(full.clone());
-                            app.refresh_tools();
-                        });
+            let category_scroll_height = (ui.available_height() - 220.0).max(120.0);
+            egui::ScrollArea::vertical()
+                .id_salt("sidebar_category_tree")
+                .max_height(category_scroll_height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let categories = app.config.get_categories();
+                    if categories.is_empty() {
+                        ui.label(egui::RichText::new("暂无分类").color(palette.text_secondary).size(12.0));
+                        if primary_button(ui, "＋ 添加分类", palette).clicked() {
+                            app.show_category_settings = true;
+                        }
+                    } else {
+                        for (i, cat) in categories.iter().enumerate() {
+                            let collapsed = app.config.get_bool("Sidebar", cat, false);
+                            let selected = app.selected_category.as_deref()
+                                .map(|current| current == cat || current.starts_with(&format!("{}/", cat)))
+                                .unwrap_or(false) && !app.showing_all;
+
+                            ui.horizontal(|ui| {
+                                let arrow = if collapsed { "▸" } else { "▾" };
+                                if ui.small_button(arrow)
+                                    .on_hover_text(if collapsed { "展开此分类" } else { "折叠此分类" })
+                                    .clicked()
+                                {
+                                    let next = if collapsed { "0" } else { "1" };
+                                    app.config.set("Sidebar", cat, next);
+                                    if let Err(error) = app.config.save() {
+                                        app.status_msg = format!("分类折叠状态保存失败：{}", error);
+                                    }
+                                    if !collapsed {
+                                        let prefix = format!("{}/", cat);
+                                        if app.selected_category.as_deref()
+                                            .map(|current| current.starts_with(&prefix))
+                                            .unwrap_or(false)
+                                        {
+                                            app.selected_category = Some(cat.clone());
+                                            app.showing_all = false;
+                                            app.refresh_tools();
+                                        }
+                                    }
+                                }
+
+                                if nav_action(ui, cat, "folder", selected, palette).clicked() {
+                                    app.showing_all = false;
+                                    app.selected_category = Some(cat.clone());
+                                    app.refresh_tools();
+                                }
+                            });
+
+                            if !collapsed {
+                                for sub in app.config.get_subcategories((i + 1) as i64) {
+                                    let full = format!("{}/{}", cat, sub);
+                                    let selected = app.selected_category.as_deref() == Some(full.as_str())
+                                        && !app.showing_all;
+                                    nav_sub_button(ui, &sub, selected, palette, || {
+                                        app.showing_all = false;
+                                        app.selected_category = Some(full.clone());
+                                        app.refresh_tools();
+                                    });
+                                }
+                            }
+                        }
+                        if nav_action(ui, "添加分类", "folder", false, palette).clicked() {
+                            app.show_category_settings = true;
+                        }
                     }
-                }
-                if nav_action(ui, "添加分类", "folder", false, palette).clicked() {
-                    app.show_category_settings = true;
-                }
-            }
+                });
 
             ui.add_space(14.0);
             ui.separator();
