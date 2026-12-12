@@ -172,7 +172,19 @@ pub fn scan_and_filter(
     let tools = if category_name == "所有工具" {
         scan_all(dir, config, added_record)
     } else {
-        scan_directory(dir, category_name, config, added_record)
+        let mut tools = scan_directory(dir, category_name, config, added_record);
+        // A configured parent includes its immediate files and every configured child.
+        // A child remains scoped to its own folder; portable bundles stay single rows.
+        if !category_name.contains('/') {
+            if let Some(index) = config.get_categories().iter().position(|name| name == category_name) {
+                for sub in config.get_subcategories(index as i64 + 1) {
+                    let full = format!("{}/{}", category_name, sub);
+                    tools.extend(scan_directory(&dir.join(&sub), &full, config, added_record));
+                }
+            }
+        }
+        tools.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.path.cmp(&b.path)));
+        tools
     };
     apply_filters(tools, search, type_filter)
 }
