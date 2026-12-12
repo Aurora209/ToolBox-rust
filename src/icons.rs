@@ -240,6 +240,20 @@ pub fn get_tool_icon(_tool_path: &str, _tool_name: &str, file_type: &str, ext: &
 #[cfg(test)]
 mod tests {
     use super::compose_rgba;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_system_executable_yields_visible_icon() {
+        if let Some(windir) = std::env::var_os("WINDIR") {
+            let path = std::path::PathBuf::from(windir).join("explorer.exe");
+            if path.is_file() {
+                let image = super::load_native_icon(&path).expect("Windows executable icon");
+                assert_eq!(image.size, [96, 96]);
+                assert!(image.pixels.iter().any(|pixel| pixel.a() > 0));
+            }
+        }
+    }
+
     #[test]
     fn legacy_mask_and_alpha_are_recovered() {
         let black = [0, 0, 0, 0, 30, 60, 90, 0, 0, 0, 128, 0];

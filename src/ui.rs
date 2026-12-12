@@ -50,6 +50,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
         .resizable(true)
         .default_width(218.0)
         .min_width(175.0)
+        .max_width(320.0)
         .frame(egui::Frame::default().fill(palette.sidebar).inner_margin(egui::Margin::same(14.0)))
         .show(ctx, |ui| {
             ui.add_space(4.0);
@@ -82,7 +83,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             ui.add_space(4.0);
             // Each section receives its own bounded viewport; all management entries remain reachable.
             let remaining = (ui.available_height() - 40.0).max(100.0);
-            let management_height = (remaining * 0.44).min(8.0 * 34.0 + 8.0).max(45.0);
+            let management_height = (remaining * 0.50).min(8.0 * 38.0).max(45.0);
             let category_scroll_height = (remaining - management_height).max(45.0);
             egui::ScrollArea::vertical()
                 .id_salt("sidebar_category_tree")
@@ -141,9 +142,11 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                 .max_height(ui.available_height().max(1.0)).auto_shrink([false, false]).show(ui, |ui| {
             if nav_action(ui, "分类设置", "folder", false, palette).clicked() { app.show_category_settings = true; }
             if nav_action(ui, "工具记录", "clock", false, palette).clicked() { app.show_tools_record = true; }
-            if nav_action(ui, "文件指纹与重复检测", "shield", false, palette).clicked() {
-                app.request_duplicate_scan(false);
-                app.status_msg = "已请求全库 BLAKE3 指纹扫描；相同指纹仍须完整字节复核。".into();
+            if nav_action(ui, "文件指纹与重复检测", "shield", app.show_duplicate_manager, palette).clicked() {
+                app.show_duplicate_manager = true;
+                if app.duplicate_report.is_none() && app.duplicate_scan.is_none() && app.duplicate_scan_pending.is_none() {
+                    app.request_duplicate_scan(false);
+                }
             }
             if nav_action(ui, "单文件完整性校验", "shield", false, palette).clicked() {
                 if let Some(path) = rfd::FileDialog::new().set_title("选择需要计算指纹的文件").pick_file() {
@@ -161,28 +164,18 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
         .frame(egui::Frame::default().fill(palette.content).inner_margin(egui::Margin::same(18.0)))
         .show(ctx, |ui| {
             let category_title = if app.showing_all { "所有工具" } else { app.current_category_name.as_str() };
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(egui::RichText::new(format!("{}（{}）", category_title, app.current_tools.len())).size(24.0).strong().color(palette.text));
-                    ui.label(egui::RichText::new("管理你的软件收藏，快速启动并整理常用工具").color(palette.text_secondary));
+            let heading = format!("{}（{}）", category_title, app.current_tools.len());
+            if ui.available_width() < 820.0 || !app.selected_tool_paths.is_empty() {
+                tool_view_heading(ui, &heading, palette);
+                import_actions(ui, app, palette);
+            } else {
+                ui.horizontal(|ui| {
+                    ui.allocate_ui_with_layout(egui::vec2(ui.available_width() * 0.55, 42.0),
+                        egui::Layout::top_down(egui::Align::Min), |ui| tool_view_heading(ui, &heading, palette));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| import_actions(ui, app, palette));
                 });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if primary_button(ui, "＋ 导入文件", palette).clicked() { app.show_import_files = true; }
-                    ui.selectable_value(&mut app.drag_action, DragAction::Copy, "复制导入");
-                    ui.selectable_value(&mut app.drag_action, DragAction::Move, "移动导入");
-                    if !app.selected_tool_paths.is_empty() {
-                        ui.label(format!("已选 {}", app.selected_tool_paths.len()));
-                        if ui.button("删除选中").clicked() {
-                            app.pending_delete_tools = app.current_tools
-                                .iter()
-                                .filter(|tool| app.selected_tool_paths.contains(&tool.path))
-                                .cloned()
-                                .collect();
-                        }
-                    }
-                });
-            });
-            ui.add_space(14.0);
+            }
+            ui.add_space(8.0);
 
             ui.horizontal_wrapped(|ui| {
                 ui.label("搜索");
@@ -302,6 +295,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
     if app.show_category_settings { category_settings_dialog(ctx, app, palette); }
     if app.show_tools_record { tools_record_dialog(ctx, app); }
     if app.show_archive_manager { archive_manager_dialog(ctx, app); }
+    if app.show_duplicate_manager { duplicate_manager_dialog(ctx, app, palette); }
     if app.show_checksums { file_properties_dialog(ctx, app, palette); }
     if app.show_smart { smart_dialog(ctx, app, palette); }
     if app.show_auto_record_settings { auto_record_dialog(ctx, app); }
@@ -310,6 +304,27 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
     if let Some(idx) = app.edit_note_tool { edit_note_dialog(ctx, app, idx); }
     if let Some(idx) = app.edit_version_tool { edit_version_dialog(ctx, app, idx); }
     if !app.pending_delete_tools.is_empty() { delete_confirmation_dialog(ctx, app); }
+}
+
+fn tool_view_heading(ui: &mut egui::Ui, title: &str, p: ThemePalette) {
+    ui.add(egui::Label::new(egui::RichText::new(title).size(22.0).strong().color(p.text)).truncate()).on_hover_text(title);
+    ui.label(egui::RichText::new("管理你的软件收藏，快速启动并整理常用工具").size(12.0).color(p.text_secondary));
+}
+
+fn import_actions(ui: &mut egui::Ui, app: &mut App, p: ThemePalette) {
+    ui.horizontal_wrapped(|ui| {
+        if primary_button(ui, "＋ 导入文件", p).clicked() { app.show_import_files = true; }
+        ui.selectable_value(&mut app.drag_action, DragAction::Copy, "复制导入");
+        ui.selectable_value(&mut app.drag_action, DragAction::Move, "移动导入");
+        if !app.selected_tool_paths.is_empty() {
+            ui.label(format!("已选 {}", app.selected_tool_paths.len()));
+            if ui.button("取消选择").clicked() { app.selected_tool_paths.clear(); }
+            if ui.button("删除选中").clicked() {
+                app.pending_delete_tools = app.current_tools.iter()
+                    .filter(|tool| app.selected_tool_paths.contains(&tool.path)).cloned().collect();
+            }
+        }
+    });
 }
 
 #[derive(Clone, Copy)]
@@ -528,19 +543,17 @@ fn tool_icon_tile(ui: &mut egui::Ui, ctx: &egui::Context, tool: &Tool, p: ThemeP
 }
 
 fn metric_card(ui: &mut egui::Ui, title: &str, value: &str, hint: &str, icon: &str, p: ThemePalette) {
-    egui::Frame::group(ui.style()).fill(p.card)
-        .rounding(egui::Rounding::same(12.0))
-        .stroke(egui::Stroke::new(1.0,p.border))
-        .inner_margin(egui::Margin::same(10.0))
-        .show(ui, |ui| {
-            ui.set_min_height(58.0);
-            ui.horizontal(|ui| {
-                icon_tile(ui, icon, p, 20.0);
-                ui.label(egui::RichText::new(title).color(p.text_secondary).size(12.0));
-            });
-            ui.label(egui::RichText::new(value).size(23.0).strong().color(p.text));
-            ui.label(egui::RichText::new(hint).color(p.text_secondary).size(11.0));
-        });
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width().max(1.0), 76.0), egui::Sense::hover());
+    let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
+    painter.rect_filled(rect, 9.0, p.card);
+    painter.rect_stroke(rect.shrink(0.5), 9.0, egui::Stroke::new(1.0, p.border));
+    let icon_center = rect.left_top() + egui::vec2(20.0, 17.0);
+    painter.rect_filled(egui::Rect::from_center_size(icon_center, egui::vec2(20.0, 20.0)), 5.0, p.tint);
+    draw_icon(&painter, icon_center, 12.0, icon, p.icon);
+    painter.text(rect.left_top()+egui::vec2(35.0,17.0), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(12.0), p.text_secondary);
+    painter.text(rect.left_top()+egui::vec2(10.0,41.0), egui::Align2::LEFT_CENTER, value, egui::FontId::proportional(23.0), p.text);
+    painter.text(rect.left_top()+egui::vec2(10.0,64.0), egui::Align2::LEFT_CENTER, hint, egui::FontId::proportional(11.0), p.text_secondary);
+    response.on_hover_text(format!("{}：{} · {}", title, value, hint));
 }
 
 /// Compute widths using the complete outer card, not its interior.
@@ -1663,7 +1676,7 @@ fn library_integrity_bar(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, 
             } else {
                 ui.colored_label(ui.visuals().warn_fg_color, format!("{} · 检测不完整", label));
             }
-            if ui.checkbox(&mut app.duplicate_only, "仅显示重复文件").on_hover_text("与当前分类、搜索和类型筛选叠加；选择所有工具可查看全库").changed() {
+            if ui.checkbox(&mut app.duplicate_only, "仅显示重复工具").on_hover_text("只筛选工具列表中的文件或主启动程序；完整重复文件组请打开检测报告").changed() {
                 app.refresh_tools();
             }
         } else if let Some(error) = &app.duplicate_scan_error {
@@ -1671,6 +1684,7 @@ fn library_integrity_bar(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, 
         } else {
             ui.label("重复检测尚未完成");
         }
+        if ui.small_button("查看报告").clicked() { app.show_duplicate_manager = true; }
         ui.menu_button("扫描选项", |ui| {
             if let Some(report) = &app.duplicate_report {
                 ui.label(format!("缓存命中 {} · 实际计算 {} · 异常 {}", report.cache_hits, report.hashed, report.errors.len()));
@@ -1689,6 +1703,73 @@ fn library_integrity_bar(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, 
             }
         });
     });
+}
+
+fn duplicate_manager_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
+    let mut open = true;
+    let mut close = false;
+    let mut request = None;
+    let mut inspect = None;
+    standard_dialog(ctx, "文件指纹与重复检测", "duplicate_manager_v2", &mut open, |ui| {
+        dialog_body(ui, |ui| {
+            dialog_heading(ui, p, "shield", "全库重复检测", "BLAKE3 指纹 · SQLite 持久缓存 · 完整字节复核");
+            ui.label("扫描支持的工具文件，包括绿色软件目录内符合扫描类型的文件。文件数不等于工具卡片数；重复结论为本次扫描快照。");
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("重新扫描（使用缓存）").clicked() { request = Some(false); }
+                if ui.button("强制重新计算指纹").clicked() { request = Some(true); }
+            });
+            ui.separator();
+            if app.duplicate_scan.is_some() || app.duplicate_scan_pending.is_some() {
+                ui.horizontal(|ui| { ui.spinner(); ui.label("正在扫描全库，请勿依据旧结果删除文件。"); });
+            } else if let Some(report) = &app.duplicate_report {
+                let copies: usize = report.groups.iter().map(|g| g.paths.len().saturating_sub(1)).sum();
+                ui.strong(format!("重复组 {} · 同组文件 {} · 多余副本 {}", report.groups.len(), app.duplicate_groups_by_path.len(), copies));
+                ui.label(format!("扫描文件 {} · 缓存命中 {} · 实际计算 {} · 异常 {}", report.scanned, report.cache_hits, report.hashed, report.errors.len()));
+                if let Some(warning) = &report.cache_warning {
+                    ui.colored_label(ui.visuals().warn_fg_color, warning);
+                }
+                if !report.errors.is_empty() {
+                    ui.colored_label(ui.visuals().warn_fg_color, "检测不完整；不能据此认定其他文件没有重复。");
+                    egui::CollapsingHeader::new("扫描异常详情").show(ui, |ui| {
+                        for error in &report.errors { ui.label(error); }
+                    });
+                }
+                if report.groups.is_empty() && report.errors.is_empty() {
+                    ui.label("本次扫描没有发现内容完全相同的受支持文件。");
+                }
+                for (i, group) in report.groups.iter().enumerate() {
+                    ui.push_id(i, |ui| {
+                        let size = crate::model::format_size(group.size);
+                        egui::CollapsingHeader::new(format!("第 {} 组 · {} 个文件 · 每份 {}", i + 1, group.paths.len(), size))
+                            .default_open(i == 0).show(ui, |ui| {
+                                for (j, path) in group.paths.iter().enumerate() {
+                                    ui.push_id(j, |ui| {
+                                        ui.label(path.to_string_lossy().as_ref());
+                                        ui.horizontal_wrapped(|ui| {
+                                            if ui.small_button("复制路径").clicked() { ui.ctx().copy_text(path.to_string_lossy().into_owned()); }
+                                            if ui.small_button("打开目录").clicked() {
+                                                if let Some(parent) = path.parent() { let _ = open::that(parent); }
+                                            }
+                                            if ui.small_button("属性 / 指纹").clicked() { inspect = Some(path.clone()); }
+                                        });
+                                    });
+                                }
+                            });
+                    });
+                }
+            } else if let Some(error) = &app.duplicate_scan_error {
+                ui.colored_label(ui.visuals().warn_fg_color, error);
+            } else {
+                ui.label("尚无有效扫描结果。");
+            }
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new("本报告只读，不会删除或移动文件。完整软件目录中的配套文件请勿单独删除。").size(11.0).color(p.text_secondary));
+        });
+        dialog_footer(ui, |ui| { if dialog_done(ui) { close = true; } });
+    });
+    if let Some(force) = request { app.request_duplicate_scan(force); ctx.request_repaint(); }
+    if let Some(path) = inspect { app.open_file_properties(path); ctx.request_repaint(); }
+    app.show_duplicate_manager = open && !close;
 }
 
 fn file_properties_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
