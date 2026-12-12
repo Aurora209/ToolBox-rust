@@ -94,53 +94,27 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                         }
                     } else {
                         for (i, cat) in categories.iter().enumerate() {
-                            let collapsed = app.config.get_bool("Sidebar", cat, false);
-                            let selected = app.selected_category.as_deref()
-                                .map(|current| current == cat || current.starts_with(&format!("{}/", cat)))
-                                .unwrap_or(false) && !app.showing_all;
-
-                            ui.horizontal(|ui| {
-                                let arrow_response = ui.allocate_response(egui::vec2(22.0, 30.0), egui::Sense::click())
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .on_hover_text(if collapsed { "展开此分类" } else { "折叠此分类" });
-                                let center = arrow_response.rect.center();
-                                let color = if arrow_response.hovered() { palette.icon } else { palette.text_secondary };
-                                let stroke = egui::Stroke::new(1.8, color);
-                                if collapsed {
-                                    ui.painter().line_segment([center + egui::vec2(-2.5, -5.0), center + egui::vec2(2.5, 0.0)], stroke);
-                                    ui.painter().line_segment([center + egui::vec2(2.5, 0.0), center + egui::vec2(-2.5, 5.0)], stroke);
-                                } else {
-                                    ui.painter().line_segment([center + egui::vec2(-5.0, -2.5), center + egui::vec2(0.0, 2.5)], stroke);
-                                    ui.painter().line_segment([center + egui::vec2(0.0, 2.5), center + egui::vec2(5.0, -2.5)], stroke);
-                                }
-                                if arrow_response.clicked() {
-                                    let next = if collapsed { "0" } else { "1" };
-                                    app.config.set("Sidebar", cat, next);
+                            let mut collapsed = app.config.get_bool("Sidebar", cat, false);
+                            let subs = app.config.get_subcategories((i + 1) as i64);
+                            let selected = !app.showing_all && app.selected_category.as_deref() == Some(cat.as_str());
+                            if nav_action(ui, cat, "folder", selected, palette)
+                                .on_hover_text("点击查看本分类及全部子分类；再次点击展开或折叠")
+                                .clicked() {
+                                // First selection opens the parent; clicking the selected parent toggles it.
+                                if !subs.is_empty() {
+                                    collapsed = if selected { !collapsed } else { false };
+                                    app.config.set("Sidebar", cat, if collapsed { "1" } else { "0" });
                                     if let Err(error) = app.config.save() {
                                         app.status_msg = format!("分类折叠状态保存失败：{}", error);
                                     }
-                                    if !collapsed {
-                                        let prefix = format!("{}/", cat);
-                                        if app.selected_category.as_deref()
-                                            .map(|current| current.starts_with(&prefix))
-                                            .unwrap_or(false)
-                                        {
-                                            app.selected_category = Some(cat.clone());
-                                            app.showing_all = false;
-                                            app.refresh_tools();
-                                        }
-                                    }
                                 }
-
-                                if nav_action(ui, cat, "folder", selected, palette).clicked() {
-                                    app.showing_all = false;
-                                    app.selected_category = Some(cat.clone());
-                                    app.refresh_tools();
-                                }
-                            });
+                                app.showing_all = false;
+                                app.selected_category = Some(cat.clone());
+                                app.refresh_tools();
+                            }
 
                             if !collapsed {
-                                for sub in app.config.get_subcategories((i + 1) as i64) {
+                                for sub in subs {
                                     let full = format!("{}/{}", cat, sub);
                                     let selected = app.selected_category.as_deref() == Some(full.as_str())
                                         && !app.showing_all;
@@ -530,7 +504,7 @@ fn icon_tile(ui: &mut egui::Ui, icon: &str, p: ThemePalette, size: f32) {
     draw_icon(ui.painter(),rect.center(),size*0.48,icon,p.icon);
 }
 
-fn tool_icon_tile(ui: &mut egui::Ui, ctx: &egui::Context, tool: &Tool, p: ThemePalette, size: f32) {
+fn tool_icon_tile(ui: &mut egui::Ui, ctx: &egui::Context, tool: &Tool, p: ThemePalette, size: f32) -> egui::Response {
     use std::hash::{Hash, Hasher};
     let path = std::path::Path::new(&tool.path);
     let stamp = std::fs::metadata(path).ok().map(|m| {
@@ -553,19 +527,23 @@ fn tool_icon_tile(ui: &mut egui::Ui, ctx: &egui::Context, tool: &Tool, p: ThemeP
     });
 
     if let Some(texture) = texture {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
         ui.painter().rect_filled(rect, egui::Rounding::same(size * 0.22), p.tint);
         ui.painter().image(
             texture.id(), rect.shrink(size * 0.08),
             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
             egui::Color32::WHITE,
         );
+        response
     } else {
         let fallback = if tool.type_category == "绿色软件目录" || tool.type_category == "文档" { "folder" }
             else if tool.type_category == "压缩包" { "archive" }
             else if tool.type_category == "快捷方式" { "link" }
             else { "grid" };
-        icon_tile(ui, fallback, p, size);
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
+        ui.painter().rect_filled(rect, egui::Rounding::same(size * 0.25), p.tint);
+        draw_icon(ui.painter(), rect.center(), size * 0.48, fallback, p.icon);
+        response
     }
 }
 
@@ -627,20 +605,30 @@ fn tool_card(
             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_width(tile_width);
                 ui.set_min_height(icon_size + 62.0);
-                ui.horizontal(|ui| {
-                    let mut selected = app.selected_tool_paths.contains(&tool.path);
-                    if ui.checkbox(&mut selected, "").changed() {
-                        if selected { app.selected_tool_paths.insert(tool.path.clone()); }
-                        else { app.selected_tool_paths.remove(&tool.path); }
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("⋯").clicked() {
-                            app.context_menu_tool = if app.context_menu_tool == Some(idx) { None } else { Some(idx) };
-                        }
-                    });
-                });
+                let mut selected = app.selected_tool_paths.contains(&tool.path);
+                if ui.checkbox(&mut selected, "").changed() {
+                    if selected { app.selected_tool_paths.insert(tool.path.clone()); }
+                    else { app.selected_tool_paths.remove(&tool.path); }
+                }
                 ui.vertical_centered(|ui| {
-                    tool_icon_tile(ui, ctx, tool, palette, icon_size);
+                    let icon_response = tool_icon_tile(ui, ctx, tool, palette, icon_size);
+                    if icon_response.double_clicked() { app.run_tool(tool); }
+                    icon_response.context_menu(|menu| {
+                        if menu.button(if tool.type_category == "压缩包" { "解压到所在目录" } else { "运行" }).clicked() { app.run_tool(tool); menu.close_menu(); }
+                        if menu.button("复制完整路径").clicked() { app.copy_path(tool, ctx); menu.close_menu(); }
+                        if menu.button("文件属性").clicked() { app.open_file_properties(std::path::PathBuf::from(&tool.path)); menu.close_menu(); }
+                        if menu.button("打开所在位置").clicked() {
+                            let target = tool.bundle_root.as_deref().map(std::path::Path::new)
+                                .unwrap_or_else(|| std::path::Path::new(&tool.path).parent().unwrap_or(std::path::Path::new(".")));
+                            let _ = open::that(target);
+                            menu.close_menu();
+                        }
+                        menu.separator();
+                        if menu.button("修改名称").clicked() { app.edit_name_tool = Some(idx); app.edit_name_value = tool.name.clone(); menu.close_menu(); }
+                        if tool.version_source != crate::model::VersionSource::Embedded && menu.button("编辑版本号").clicked() { app.begin_version_edit(idx, tool); menu.close_menu(); }
+                        if menu.button("编辑备注").clicked() { app.edit_note_tool = Some(idx); app.edit_note_value = tool.note.clone(); menu.close_menu(); }
+                        if menu.button("删除文件…").clicked() { app.pending_delete_tools = vec![tool.clone()]; menu.close_menu(); }
+                    });
                     ui.add_space(5.0);
                     ui.add(egui::Label::new(egui::RichText::new(&tool.name).strong().color(palette.text)).truncate())
                         .on_hover_text(&tool.name);
@@ -650,38 +638,7 @@ fn tool_card(
                             .on_hover_text("全库扫描快照；在工具操作菜单的属性中查看同组文件");
                     }
                 });
-                if app.context_menu_tool == Some(idx) {
-                    ui.separator();
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.small_button("运行").clicked() { app.run_tool(tool); }
-                        if ui.small_button("复制路径").clicked() { app.copy_path(tool, ctx); }
-                        if ui.small_button("属性").clicked() { app.open_file_properties(std::path::PathBuf::from(&tool.path)); }
-                        if ui.small_button("改名称").clicked() {
-                            app.edit_name_tool = Some(idx);
-                            app.edit_name_value = tool.name.clone();
-                            app.context_menu_tool = None;
-                        }
-                        if tool.version_source != crate::model::VersionSource::Embedded
-                            && ui.small_button("版本").clicked() {
-                            app.begin_version_edit(idx, tool);
-                            app.context_menu_tool = None;
-                        }
-                        if ui.small_button("备注").clicked() {
-                            app.edit_note_tool = Some(idx);
-                            app.edit_note_value = tool.note.clone();
-                            app.context_menu_tool = None;
-                        }
-                        if ui.small_button("定位").clicked() {
-                            let target = tool.bundle_root.as_deref().map(std::path::Path::new)
-                                .unwrap_or_else(|| std::path::Path::new(&tool.path).parent().unwrap_or(std::path::Path::new(".")));
-                            let _ = open::that(target);
-                        }
-                        if ui.small_button("删除…").clicked() {
-                            app.pending_delete_tools = vec![tool.clone()];
-                            app.context_menu_tool = None;
-                        }
-                    });
-                }
+
             });
         });
 }
