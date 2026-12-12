@@ -446,11 +446,7 @@ fn nav_row(ui: &mut egui::Ui, label: &str, icon: &str, selected: bool, indent: f
             painter.rect_filled(egui::Rect::from_center_size(
                 egui::pos2(background.left() + 2.0, rect.center().y), egui::vec2(3.0, 17.0)), 1.5, p.icon);
         }
-        if indent > 0.0 {
-            let x = rect.left() + 12.0;
-            painter.line_segment([egui::pos2(x, rect.top()), egui::pos2(x, rect.center().y)], egui::Stroke::new(1.0, p.border));
-            painter.line_segment([egui::pos2(x, rect.center().y), egui::pos2(rect.left() + indent + 4.0, rect.center().y)], egui::Stroke::new(1.0, p.border));
-        }
+        // Subcategories are distinguished by horizontal indentation only; no tree-branch glyphs or connector lines.
         draw_icon(&painter, egui::pos2(background.left() + 17.0, rect.center().y), 15.0, icon, color);
         painter.text(egui::pos2(background.left() + 31.0, rect.center().y),
             egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(13.0), color);
