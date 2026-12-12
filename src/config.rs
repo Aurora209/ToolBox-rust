@@ -101,25 +101,17 @@ impl Config {
 
     /// 获取子分类
     pub fn get_subcategories(&self, cat_idx: i64) -> Vec<String> {
-        let mut subs = Vec::new();
+        let prefix = format!("{}_", cat_idx);
+        let mut entries = Vec::new();
         if let Some(section) = self.ini.section(Some("Subcategories")) {
-            for (key, _val) in section.iter() {
-                if key == "count" {
-                    continue;
-                }
-                if let Some(rest) = key.strip_prefix(&format!("{}_", cat_idx)) {
-                    if let Ok(idx) = rest.parse::<i64>() {
-                        if idx == subs.len() as i64 + 1 {
-                            let name = self.get_str("Subcategories", key, "");
-                            if !name.is_empty() {
-                                subs.push(name);
-                            }
-                        }
-                    }
+            for (key, value) in section.iter() {
+                if let Some(index) = key.strip_prefix(&prefix).and_then(|rest| rest.parse::<i64>().ok()) {
+                    if index > 0 && !value.trim().is_empty() { entries.push((index, value.to_string())); }
                 }
             }
         }
-        subs
+        entries.sort_by_key(|(index, _)| *index);
+        entries.into_iter().map(|(_, value)| value).collect()
     }
 
     /// 设置工具名称
@@ -307,26 +299,30 @@ impl Config {
 
     /// 添加子分类
     pub fn add_subcategory(&mut self, cat_idx: i64, name: &str) {
-        let sub_count = self.get_subcategories(cat_idx).len() as i64 + 1;
-        let key = format!("{}_{}", cat_idx, sub_count);
-        self.set("Subcategories", &key, name);
+        let mut subs = self.get_subcategories(cat_idx);
+        subs.push(name.to_string());
+        self.write_subcategories(cat_idx, &subs);
     }
 
-    /// 删除子分类
-    pub fn delete_subcategory(&mut self, cat_idx: i64, sub_idx: i64) {
-        let key = format!("{}_{}", cat_idx, sub_idx);
+    fn write_subcategories(&mut self, cat_idx: i64, subs: &[String]) {
+        let prefix = format!("{}_", cat_idx);
         if let Some(section) = self.ini.section_mut(Some("Subcategories")) {
-            section.remove(&key);
+            let keys: Vec<String> = section.iter().filter_map(|(key, _)| {
+                key.strip_prefix(&prefix).and_then(|rest| rest.parse::<i64>().ok()).map(|_| key.to_string())
+            }).collect();
+            for key in keys { section.remove(&key); }
         }
-        let subs = self.get_subcategories(cat_idx);
-        for i in sub_idx..subs.len() as i64 {
-            let old_key = format!("{}_{}", cat_idx, i + 1);
-            let new_key = format!("{}_{}", cat_idx, i);
-            let val = self.get_str("Subcategories", &old_key, "");
-            if !val.is_empty() {
-                self.set("Subcategories", &new_key, &val);
-            }
+        for (index, name) in subs.iter().enumerate() {
+            self.set("Subcategories", &format!("{}_{}", cat_idx, index + 1), name);
         }
+    }
+
+    /// Unregister only; never remove a physical directory or files.
+    pub fn delete_subcategory(&mut self, cat_idx: i64, sub_idx: i64) {
+        let mut subs = self.get_subcategories(cat_idx);
+        if sub_idx < 1 || sub_idx as usize > subs.len() { return; }
+        subs.remove(sub_idx as usize - 1);
+        self.write_subcategories(cat_idx, &subs);
     }
 }
 
@@ -338,6 +334,20 @@ pub fn app_dir() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subcategories_are_sorted_and_reindexed_without_losing_siblings() {
+        let mut config = Config { ini: Config::create_default_ini(), path: PathBuf::new() };
+        config.add_main_category("A");
+        config.set("Subcategories", "1_3", "C");
+        config.set("Subcategories", "1_1", "A");
+        config.set("Subcategories", "1_2", "B");
+        assert_eq!(config.get_subcategories(1), vec!["A", "B", "C"]);
+        config.delete_subcategory(1, 2);
+        assert_eq!(config.get_subcategories(1), vec!["A", "C"]);
+        config.add_subcategory(1, "D");
+        assert_eq!(config.get_subcategories(1), vec!["A", "C", "D"]);
+    }
 
     #[test]
     fn manual_versions_persist_and_remain_independent() {

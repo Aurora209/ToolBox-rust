@@ -272,12 +272,11 @@ mod category_level_scan_tests {
     use std::path::PathBuf;
 
     fn test_config() -> Config {
-        let mut ini = configparser::ini::Ini::new();
-        ini.set("Categories", "1", "网络工具");
-        ini.set("Categories", "count", "1");
-        ini.set("Subcategories", "1_1", "已解压绿色软件");
-        ini.set("Subcategories", "1_2", "待解压软件包");
-        Config { ini, path: PathBuf::new() }
+        let mut config = Config { ini: ini::Ini::new(), path: PathBuf::new() };
+        config.add_main_category("网络工具");
+        config.add_subcategory(1, "已解压绿色软件");
+        config.add_subcategory(1, "待解压软件包");
+        config
     }
 
     fn test_added() -> AddedRecord {
@@ -336,6 +335,13 @@ mod category_level_scan_tests {
         let main_tools = scan_directory(&category, "网络工具", &config, &added);
         assert_eq!(main_tools.len(), 1);
         assert_eq!(main_tools[0].name, "NetworkPinger");
+        let parent_view = scan_and_filter(&category, "网络工具", &config, &added, "", "全部");
+        assert_eq!(parent_view.len(), 2);
+        let child_view = scan_and_filter(&sub, "网络工具/已解压绿色软件", &config, &added, "", "全部");
+        assert_eq!(child_view.len(), 1);
+        let filtered = scan_and_filter(&category, "网络工具", &config, &added, "WinSCP", "全部");
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].name, "WinSCP");
 
         let all = scan_all(&root, &config, &added);
         assert_eq!(all.len(), 2);

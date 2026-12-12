@@ -80,8 +80,10 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                 }
             });
             ui.add_space(4.0);
-            // Keep the tree independently scrollable while reserving only the fixed management footer.
-            let category_scroll_height = (ui.available_height() - 220.0).max(160.0);
+            // Each section receives its own bounded viewport; all management entries remain reachable.
+            let remaining = (ui.available_height() - 40.0).max(100.0);
+            let management_height = (remaining * 0.44).min(8.0 * 34.0 + 8.0).max(45.0);
+            let category_scroll_height = (remaining - management_height).max(45.0);
             egui::ScrollArea::vertical()
                 .id_salt("sidebar_category_tree")
                 .max_height(category_scroll_height)
@@ -97,7 +99,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                             let mut collapsed = app.config.get_bool("Sidebar", cat, false);
                             let subs = app.config.get_subcategories((i + 1) as i64);
                             let selected = !app.showing_all && app.selected_category.as_deref() == Some(cat.as_str());
-                            if nav_action(ui, cat, "folder", selected, palette)
+                            if nav_action(ui, cat, if !collapsed && !subs.is_empty() { "folder-open" } else { "folder" }, selected, palette)
                                 .on_hover_text("点击查看本分类及全部子分类；再次点击展开或折叠")
                                 .clicked() {
                                 // First selection opens the parent; clicking the selected parent toggles it.
@@ -132,9 +134,11 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                     }
                 });
 
-            ui.add_space(14.0);
+            ui.add_space(4.0);
             ui.separator();
             ui.label(egui::RichText::new("管理").size(11.0).color(palette.text_secondary).strong());
+            egui::ScrollArea::vertical().id_salt("sidebar_management_v2")
+                .max_height(ui.available_height().max(1.0)).auto_shrink([false, false]).show(ui, |ui| {
             if nav_action(ui, "分类设置", "folder", false, palette).clicked() { app.show_category_settings = true; }
             if nav_action(ui, "工具记录", "clock", false, palette).clicked() { app.show_tools_record = true; }
             if nav_action(ui, "文件指纹与重复检测", "shield", false, palette).clicked() {
@@ -150,16 +154,16 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             if nav_action(ui, "智能分类整理", "folder", false, palette).clicked() { app.show_smart = true; }
             if nav_action(ui, "自动记录设置", "sliders", false, palette).clicked() { app.show_auto_record_settings = true; }
             if nav_action(ui, "使用帮助", "help", false, palette).clicked() { app.show_welcome = true; }
+            });
         });
 
     egui::CentralPanel::default()
         .frame(egui::Frame::default().fill(palette.content).inner_margin(egui::Margin::same(18.0)))
         .show(ctx, |ui| {
-            let total = app.current_tools.len();
             let category_title = if app.showing_all { "所有工具" } else { app.current_category_name.as_str() };
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.label(egui::RichText::new(format!("{}（{}）", category_title, total)).size(24.0).strong().color(palette.text));
+                    ui.label(egui::RichText::new(format!("{}（{}）", category_title, app.current_tools.len())).size(24.0).strong().color(palette.text));
                     ui.label(egui::RichText::new("管理你的软件收藏，快速启动并整理常用工具").color(palette.text_secondary));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -211,7 +215,7 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
             ui.add_space(8.0);
 
             let icon_size_id = egui::Id::new("tool_icon_size_v1");
-            let mut icon_size = ctx.data(|d| d.get_temp::<f32>(icon_size_id)).unwrap_or(72.0);
+            let mut icon_size = ctx.data(|d| d.get_temp::<f32>(icon_size_id)).unwrap_or(56.0);
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("显示模式").color(palette.text_secondary));
                 ui.radio_value(&mut app.display_mode, DisplayMode::Grid, "图标模式");
@@ -219,13 +223,12 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                 if app.display_mode == DisplayMode::Grid {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(egui::RichText::new("图标大小").color(palette.text_secondary));
-                        ui.add(egui::Slider::new(&mut icon_size, 44.0..=112.0).show_value(false).step_by(4.0));
+                        ui.add(egui::Slider::new(&mut icon_size, 40.0..=96.0).show_value(false).step_by(4.0));
                     });
                 }
             });
             ctx.data_mut(|d| d.insert_temp(icon_size_id, icon_size));
-            ui.add_space(12.0);
-
+            ui.add_space(6.0);
 
             // Summary cards are shown in icon mode. Python-style list mode uses
             // the full content height for the seven-column details table.
@@ -234,12 +237,12 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                 let shortcuts = app.current_tools.iter().filter(|t| t.ext.eq_ignore_ascii_case(".lnk")).count();
                 let records: u64 = app.tools_record.records.values().map(|r| u64::from(r.usage_count)).sum();
                 ui.columns(4, |cols| {
-                    metric_card(&mut cols[0], "当前工具", &total.to_string(), "当前筛选结果", "grid", palette);
+                    metric_card(&mut cols[0], "当前工具", &app.current_tools.len().to_string(), "当前筛选结果", "grid", palette);
                     metric_card(&mut cols[1], "启动次数", &records.to_string(), "全部累计启动次数", "clock", palette);
                     metric_card(&mut cols[2], "快捷方式", &shortcuts.to_string(), "当前筛选结果", "link", palette);
                     metric_card(&mut cols[3], "压缩包", &archives.to_string(), "当前筛选结果", "archive", palette);
                 });
-                ui.add_space(14.0);
+                ui.add_space(8.0);
             }
 
             if app.current_tools.is_empty() {
@@ -285,7 +288,8 @@ pub fn main_panel(app: &mut App, ctx: &egui::Context) {
                         });
                     });
             } else {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                let scroll_id = egui::Id::new(("tool_view_v2", app.selected_category.as_deref(), app.display_mode == DisplayMode::Grid));
+                egui::ScrollArea::vertical().id_salt(scroll_id).auto_shrink([false, false]).show(ui, |ui| {
                     match app.display_mode {
                         DisplayMode::Grid => grid_view(ui, app, ctx, palette, icon_size),
                         DisplayMode::List => list_view(ui, app, ctx, palette),
@@ -413,50 +417,38 @@ fn primary_button(ui: &mut egui::Ui, label: &str, palette: ThemePalette) -> egui
         .rounding(egui::Rounding::same(8.0)))
 }
 
-fn nav_action(ui: &mut egui::Ui, label: &str, icon: &str, selected: bool, p: ThemePalette) -> egui::Response {
-    let color = if selected { p.icon } else { p.text };
-    let text = egui::RichText::new(format!("　　{}", label)).color(color).size(13.0);
-    let width = ui.available_width();
-    let response = ui.scope(|ui| {
-        let style = ui.style_mut();
-        style.visuals.widgets.inactive.weak_bg_fill = p.sidebar;
-        style.visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
-        style.visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
-        style.visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
-        let mut button = egui::Button::new(text).rounding(egui::Rounding::same(8.0));
-        if selected {
-            button = button.fill(p.tint).stroke(egui::Stroke::NONE);
+fn nav_row(ui: &mut egui::Ui, label: &str, icon: &str, selected: bool, indent: f32, p: ThemePalette) -> egui::Response {
+    let width = ui.available_width().max(1.0);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let color = if selected { p.icon } else { p.text };
+        let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
+        let background = egui::Rect::from_min_max(rect.min + egui::vec2(indent, 0.0), rect.max);
+        if selected || response.hovered() {
+            painter.rect_filled(background, 6.0, if selected { p.tint } else { p.hover });
         }
-        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.add(button.min_size(egui::vec2(width, 36.0)).truncate())
-        }).inner
-    }).inner;
-    if ui.is_rect_visible(response.rect) {
         if selected {
-            let bar = egui::Rect::from_center_size(
-                egui::pos2(response.rect.left() + 3.0, response.rect.center().y),
-                egui::vec2(3.0, 19.0));
-            ui.painter().rect_filled(bar, 1.5, p.icon);
+            painter.rect_filled(egui::Rect::from_center_size(
+                egui::pos2(background.left() + 2.0, rect.center().y), egui::vec2(3.0, 17.0)), 1.5, p.icon);
         }
-        draw_icon(ui.painter(), egui::pos2(response.rect.left() + 19.0, response.rect.center().y), 15.0, icon, color);
+        if indent > 0.0 {
+            let x = rect.left() + 12.0;
+            painter.line_segment([egui::pos2(x, rect.top()), egui::pos2(x, rect.center().y)], egui::Stroke::new(1.0, p.border));
+            painter.line_segment([egui::pos2(x, rect.center().y), egui::pos2(rect.left() + indent + 4.0, rect.center().y)], egui::Stroke::new(1.0, p.border));
+        }
+        draw_icon(&painter, egui::pos2(background.left() + 17.0, rect.center().y), 15.0, icon, color);
+        painter.text(egui::pos2(background.left() + 31.0, rect.center().y),
+            egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(13.0), color);
     }
-    response.on_hover_text(label.trim())
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
 }
 
-fn nav_sub_button(
-    ui: &mut egui::Ui,
-    label: &str,
-    selected: bool,
-    p: ThemePalette,
-    on_click: impl FnOnce(),
-) {
-    let mut activate = false;
-    ui.horizontal(|ui| {
-        ui.add_space(13.0);
-        ui.label(egui::RichText::new("└").size(12.0).color(p.text_secondary));
-        if nav_action(ui, label, "folder", selected, p).clicked() { activate = true; }
-    });
-    if activate { on_click(); }
+fn nav_action(ui: &mut egui::Ui, label: &str, icon: &str, selected: bool, p: ThemePalette) -> egui::Response {
+    nav_row(ui, label, icon, selected, 0.0, p)
+}
+
+fn nav_sub_button(ui: &mut egui::Ui, label: &str, selected: bool, p: ThemePalette, on_click: impl FnOnce()) {
+    if nav_row(ui, label, "folder", selected, 20.0, p).clicked() { on_click(); }
 }
 
 fn nav_button(ui: &mut egui::Ui, label: &str, icon: &str, selected: bool, p: ThemePalette, on_click: impl FnOnce()) {
@@ -475,6 +467,14 @@ fn draw_icon(painter: &egui::Painter, center: egui::Pos2, size: f32, icon: &str,
         }
         "folder" => {
             painter.add(egui::Shape::line(vec![at(-0.46,0.34),at(-0.46,-0.34),at(-0.08,-0.34),at(0.03,-0.19),at(0.46,-0.19),at(0.46,0.34),at(-0.46,0.34)],stroke));
+        }
+        "folder-open" => {
+            painter.add(egui::Shape::line(vec![at(-0.46,0.34),at(-0.46,-0.34),at(-0.08,-0.34),at(0.03,-0.19),at(0.38,-0.19),at(0.38,-0.07)],stroke));
+            painter.add(egui::Shape::line(vec![at(-0.46,0.34),at(-0.26,-0.07),at(0.48,-0.07),at(0.30,0.34),at(-0.46,0.34)],stroke));
+        }
+        "shield" => {
+            painter.add(egui::Shape::line(vec![at(0.0,-0.45),at(0.40,-0.27),at(0.34,0.15),at(0.0,0.45),at(-0.34,0.15),at(-0.40,-0.27),at(0.0,-0.45)],stroke));
+            line(-0.18,0.0,-0.04,0.14); line(-0.04,0.14,0.20,-0.15);
         }
         "clock" => {
             painter.circle_stroke(center, size*0.44, stroke);
@@ -504,143 +504,144 @@ fn icon_tile(ui: &mut egui::Ui, icon: &str, p: ThemePalette, size: f32) {
     draw_icon(ui.painter(),rect.center(),size*0.48,icon,p.icon);
 }
 
-fn tool_icon_tile(ui: &mut egui::Ui, ctx: &egui::Context, tool: &Tool, p: ThemePalette, size: f32) -> egui::Response {
-    use std::hash::{Hash, Hasher};
-    let path = std::path::Path::new(&tool.path);
-    let stamp = std::fs::metadata(path).ok().map(|m| {
-        (m.len(), m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0))
-    }).unwrap_or_default();
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    tool.path.hash(&mut hasher);
-    stamp.hash(&mut hasher);
-    let cache_id = egui::Id::new(("native_tool_icon", hasher.finish()));
-    let cached = ctx.data(|data| data.get_temp::<egui::TextureHandle>(cache_id));
-    let texture = cached.or_else(|| {
-        let image = crate::icons::load_native_icon(path)?;
-        let texture = ctx.load_texture(
-            format!("native-tool-icon-{:x}", hasher.finish()),
-            image,
-            egui::TextureOptions::LINEAR,
-        );
-        ctx.data_mut(|data| data.insert_temp(cache_id, texture.clone()));
-        Some(texture)
-    });
-
-    if let Some(texture) = texture {
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
-        ui.painter().rect_filled(rect, egui::Rounding::same(size * 0.22), p.tint);
-        ui.painter().image(
-            texture.id(), rect.shrink(size * 0.08),
-            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-            egui::Color32::WHITE,
-        );
-        response
+fn paint_tool_icon(ui: &egui::Ui, ctx: &egui::Context, tool: &Tool, p: ThemePalette, rect: egui::Rect) {
+    if !ui.is_rect_visible(rect) { return; }
+    let size = rect.width().min(rect.height());
+    if let Some(texture) = crate::icons::texture(ctx, std::path::Path::new(&tool.path)) {
+        // Native artwork doesn't need a colored square behind it.
+        ui.painter().image(texture.id(), rect.shrink(size * 0.05),
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
     } else {
         let fallback = if tool.type_category == "绿色软件目录" || tool.type_category == "文档" { "folder" }
             else if tool.type_category == "压缩包" { "archive" }
-            else if tool.type_category == "快捷方式" { "link" }
-            else { "grid" };
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
-        ui.painter().rect_filled(rect, egui::Rounding::same(size * 0.25), p.tint);
+            else if tool.type_category == "快捷方式" { "link" } else { "grid" };
+        ui.painter().rect_filled(rect, egui::Rounding::same(size * 0.22), p.tint);
         draw_icon(ui.painter(), rect.center(), size * 0.48, fallback, p.icon);
-        response
     }
+}
+
+fn tool_icon_tile(ui: &mut egui::Ui, ctx: &egui::Context, tool: &Tool, p: ThemePalette, size: f32) -> egui::Response {
+    // In list mode the row owns clicks, double-clicks and context menus.
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    paint_tool_icon(ui, ctx, tool, p, rect);
+    response
 }
 
 fn metric_card(ui: &mut egui::Ui, title: &str, value: &str, hint: &str, icon: &str, p: ThemePalette) {
     egui::Frame::group(ui.style()).fill(p.card)
         .rounding(egui::Rounding::same(12.0))
         .stroke(egui::Stroke::new(1.0,p.border))
-        .inner_margin(egui::Margin::same(14.0))
+        .inner_margin(egui::Margin::same(10.0))
         .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.set_min_height(86.0);
+            ui.set_min_height(58.0);
             ui.horizontal(|ui| {
-                icon_tile(ui, icon, p, 27.0);
+                icon_tile(ui, icon, p, 20.0);
                 ui.label(egui::RichText::new(title).color(p.text_secondary).size(12.0));
             });
-            ui.label(egui::RichText::new(value).size(29.0).strong().color(p.text));
+            ui.label(egui::RichText::new(value).size(23.0).strong().color(p.text));
             ui.label(egui::RichText::new(hint).color(p.text_secondary).size(11.0));
         });
 }
 
+/// Compute widths using the complete outer card, not its interior.
+fn grid_geometry(available: f32, requested_icon: f32, gap: f32) -> (usize, f32, f32) {
+    let available = available.max(1.0);
+    let min_width = (requested_icon + 50.0).max(116.0);
+    let cols = (((available + gap) / (min_width + gap)).floor() as usize).max(1);
+    let width = ((available - gap * (cols.saturating_sub(1) as f32)) / cols as f32).max(1.0);
+    (cols, width, requested_icon.min((width - 20.0).max(1.0)))
+}
+
 fn grid_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: ThemePalette, icon_size: f32) {
-    let width = ui.available_width();
-    let gap = 12.0;
-    let tile_width = (icon_size + 44.0).max(116.0);
-    let cols = (((width + gap) / (tile_width + gap)).floor() as usize).max(1);
-    let mut i = 0;
-    while i < app.current_tools.len() {
-        ui.horizontal(|ui| {
-            for _ in 0..cols {
-                if i >= app.current_tools.len() { break; }
-                let tool = app.current_tools[i].clone();
-                ui.push_id(&tool.path, |ui| {
-                    tool_card(ui, app, ctx, &tool, i, palette, icon_size, tile_width);
-                });
-                i += 1;
-            }
-        });
-        ui.add_space(10.0);
-    }
+    let gap = 8.0;
+    let (cols, width, size) = grid_geometry(ui.available_width(), icon_size, gap);
+    // A running archive may refresh the view: stop at that operation and render the new list next frame.
+    let count = app.current_tools.len();
+    let mut stop = false;
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+        for first in (0..count).step_by(cols) {
+            ui.horizontal_top(|ui| {
+                for i in first..(first + cols).min(count) {
+                    let Some(tool) = app.current_tools.get(i).cloned() else { stop = true; break; };
+                    let ran = ui.push_id(&tool.path, |ui| {
+                        tool_card(ui, app, ctx, &tool, i, palette, size, width)
+                    }).inner;
+                    if ran { stop = true; break; }
+                }
+            });
+            if stop { ctx.request_repaint(); break; }
+        }
+    });
 }
 
 fn tool_card(
-    ui: &mut egui::Ui,
-    app: &mut App,
-    ctx: &egui::Context,
-    tool: &Tool,
-    idx: usize,
-    palette: ThemePalette,
-    icon_size: f32,
-    tile_width: f32,
-) {
-    egui::Frame::group(ui.style())
-        .fill(palette.card)
-        .rounding(egui::Rounding::same(10.0))
-        .stroke(egui::Stroke::new(1.0, palette.border))
-        .inner_margin(egui::Margin::same(9.0))
-        .show(ui, |ui| {
-            // A grid row is horizontal; explicitly reset each card's content to vertical.
-            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_width(tile_width);
-                ui.set_min_height(icon_size + 62.0);
-                let mut selected = app.selected_tool_paths.contains(&tool.path);
-                if ui.checkbox(&mut selected, "").changed() {
-                    if selected { app.selected_tool_paths.insert(tool.path.clone()); }
-                    else { app.selected_tool_paths.remove(&tool.path); }
-                }
-                ui.vertical_centered(|ui| {
-                    let icon_response = tool_icon_tile(ui, ctx, tool, palette, icon_size);
-                    if icon_response.double_clicked() { app.run_tool(tool); }
-                    icon_response.context_menu(|menu| {
-                        if menu.button(if tool.type_category == "压缩包" { "解压到所在目录" } else { "运行" }).clicked() { app.run_tool(tool); menu.close_menu(); }
-                        if menu.button("复制完整路径").clicked() { app.copy_path(tool, ctx); menu.close_menu(); }
-                        if menu.button("文件属性").clicked() { app.open_file_properties(std::path::PathBuf::from(&tool.path)); menu.close_menu(); }
-                        if menu.button("打开所在位置").clicked() {
-                            let target = tool.bundle_root.as_deref().map(std::path::Path::new)
-                                .unwrap_or_else(|| std::path::Path::new(&tool.path).parent().unwrap_or(std::path::Path::new(".")));
-                            let _ = open::that(target);
-                            menu.close_menu();
-                        }
-                        menu.separator();
-                        if menu.button("修改名称").clicked() { app.edit_name_tool = Some(idx); app.edit_name_value = tool.name.clone(); menu.close_menu(); }
-                        if tool.version_source != crate::model::VersionSource::Embedded && menu.button("编辑版本号").clicked() { app.begin_version_edit(idx, tool); menu.close_menu(); }
-                        if menu.button("编辑备注").clicked() { app.edit_note_tool = Some(idx); app.edit_note_value = tool.note.clone(); menu.close_menu(); }
-                        if menu.button("删除文件…").clicked() { app.pending_delete_tools = vec![tool.clone()]; menu.close_menu(); }
-                    });
-                    ui.add_space(5.0);
-                    ui.add(egui::Label::new(egui::RichText::new(&tool.name).strong().color(palette.text)).truncate())
-                        .on_hover_text(&tool.name);
-                    ui.label(egui::RichText::new(&tool.type_category).size(11.0).color(palette.text_secondary));
-                    if let Some(group) = app.duplicate_group(&tool.path) {
-                        ui.colored_label(ui.visuals().warn_fg_color, format!("重复 · {} 份", group.paths.len()))
-                            .on_hover_text("全库扫描快照；在工具操作菜单的属性中查看同组文件");
-                    }
-                });
+    ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, tool: &Tool, idx: usize,
+    p: ThemePalette, icon_size: f32, width: f32,
+) -> bool {
+    let height = icon_size + 76.0;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    if !ui.is_rect_visible(rect) { return false; }
+    let mut selected = app.selected_tool_paths.contains(&tool.path);
+    let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
+    painter.rect_filled(rect, 9.0, if selected { p.tint } else if response.hovered() { p.hover } else { p.card });
+    painter.rect_stroke(rect.shrink(0.5), 9.0, egui::Stroke::new(1.0, if selected { p.icon } else { p.border }));
 
-            });
-        });
+    // The checkbox is an independent target. The rest of the card is the normal tool target.
+    let check_rect = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 5.0), egui::vec2(24.0, 22.0));
+    let mut check_ui = ui.new_child(egui::UiBuilder::new().id_salt("card_select")
+        .max_rect(check_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    check_ui.set_clip_rect(ui.clip_rect().intersect(check_rect));
+    let check = check_ui.checkbox(&mut selected, "");
+    if check.changed() {
+        if selected { app.selected_tool_paths.insert(tool.path.clone()); }
+        else { app.selected_tool_paths.remove(&tool.path); }
+    }
+
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.center().x, rect.top() + 25.0 + icon_size * 0.5), egui::vec2(icon_size, icon_size));
+    paint_tool_icon(ui, ctx, tool, p, icon_rect);
+    let label_rect = egui::Rect::from_min_max(egui::pos2(rect.left()+6.0, icon_rect.bottom()+4.0),
+        egui::pos2(rect.right()-6.0, icon_rect.bottom()+24.0));
+    let mut name_ui = ui.new_child(egui::UiBuilder::new().id_salt("card_name")
+        .max_rect(label_rect).layout(egui::Layout::top_down(egui::Align::Center)));
+    name_ui.set_clip_rect(ui.clip_rect().intersect(label_rect));
+    name_ui.add_sized(label_rect.size(), egui::Label::new(egui::RichText::new(&tool.name).strong().color(p.text))
+        .halign(egui::Align::Center).truncate()).on_hover_text(&tool.name);
+    painter.text(egui::pos2(rect.center().x, icon_rect.bottom()+33.0), egui::Align2::CENTER_CENTER,
+        &tool.type_category, egui::FontId::proportional(11.0), p.text_secondary);
+    if let Some(group) = app.duplicate_group(&tool.path) {
+        painter.text(egui::pos2(rect.center().x, icon_rect.bottom()+45.0), egui::Align2::CENTER_CENTER,
+            format!("重复 · {} 份", group.paths.len()), egui::FontId::proportional(10.0), ui.visuals().warn_fg_color);
+    }
+    let over_checkbox = ctx.input(|input| input.pointer.interact_pos().map(|pos| check_rect.contains(pos)).unwrap_or(false));
+    let mut run = response.double_clicked() && !over_checkbox;
+    if response.clicked() && !over_checkbox && !run {
+        if ctx.input(|input| input.modifiers.ctrl) {
+            if !app.selected_tool_paths.insert(tool.path.clone()) { app.selected_tool_paths.remove(&tool.path); }
+        } else {
+            app.selected_tool_paths.clear();
+            app.selected_tool_paths.insert(tool.path.clone());
+        }
+    }
+    response.on_hover_text(&tool.name).context_menu(|menu| {
+        if menu.button(if tool.type_category == "压缩包" { "解压到所在目录" } else { "运行" }).clicked() { run = true; menu.close_menu(); }
+        if menu.button("复制完整路径").clicked() { app.copy_path(tool, ctx); menu.close_menu(); }
+        if menu.button("文件属性").clicked() { app.open_file_properties(std::path::PathBuf::from(&tool.path)); menu.close_menu(); }
+        if menu.button("打开所在位置").clicked() {
+            let target = tool.bundle_root.as_deref().map(std::path::Path::new)
+                .unwrap_or_else(|| std::path::Path::new(&tool.path).parent().unwrap_or(std::path::Path::new(".")));
+            let _ = open::that(target);
+            menu.close_menu();
+        }
+        menu.separator();
+        if menu.button("修改名称").clicked() { app.edit_name_tool = Some(idx); app.edit_name_value = tool.name.clone(); menu.close_menu(); }
+        if tool.version_source != crate::model::VersionSource::Embedded && menu.button("编辑版本号").clicked() { app.begin_version_edit(idx, tool); menu.close_menu(); }
+        if menu.button("编辑备注").clicked() { app.edit_note_tool = Some(idx); app.edit_note_value = tool.note.clone(); menu.close_menu(); }
+        if menu.button("删除文件…").clicked() { app.pending_delete_tools = vec![tool.clone()]; menu.close_menu(); }
+    });
+    if run { app.run_tool(tool); }
+    run
 }
 
 // Resizable, full-width table based on the former Python application's column layout.
@@ -786,7 +787,7 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: The
 
             // Data rows: click selects and paints the same blue selection row as the Python UI.
             for i in 0..app.current_tools.len() {
-                let tool = app.current_tools[i].clone();
+                let Some(tool) = app.current_tools.get(i).cloned() else { break; };
                 let (row, _) =
                     ui.allocate_exact_size(egui::vec2(total, 34.0), egui::Sense::hover());
                 let row_response = ui.interact(
@@ -940,9 +941,7 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: The
                     x += widths[col];
                 }
 
-                if row_response.double_clicked() {
-                    app.run_tool(&tool);
-                }
+                let mut run = row_response.double_clicked();
 
                 row_response.context_menu(|menu| {
                     if menu
@@ -953,7 +952,7 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: The
                         })
                         .clicked()
                     {
-                        app.run_tool(&tool);
+                        run = true;
                         menu.close_menu();
                     }
                     if menu.button("复制完整路径").clicked() {
@@ -991,6 +990,11 @@ fn list_view(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, palette: The
                         menu.close_menu();
                     }
                 });
+                if run {
+                    app.run_tool(&tool);
+                    ctx.request_repaint();
+                    break;
+                }
             }
 
             widths = updated;
@@ -1641,6 +1645,7 @@ fn smart_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
 fn library_integrity_bar(ui: &mut egui::Ui, app: &mut App, ctx: &egui::Context, p: ThemePalette) {
     ui.horizontal_wrapped(|ui| {
         if ui.small_button("刷新").on_hover_text("刷新文件列表并重新核对全库重复文件").clicked() {
+            crate::icons::invalidate(ctx);
             app.request_duplicate_scan(false);
             app.refresh_tools();
             ctx.request_repaint();
@@ -1886,7 +1891,18 @@ fn import_files_dialog(ctx: &egui::Context, app: &mut App, p: ThemePalette) {
 
 #[cfg(test)]
 mod ui_tests {
-    use super::valid_category_name;
+    use super::{valid_category_name, grid_geometry};
+
+    #[test]
+    fn grid_never_allocates_more_than_available_width() {
+        for width in [80.0, 200.0, 320.0, 640.0, 940.0, 1200.0] {
+            for size in [40.0, 56.0, 96.0] {
+                let (cols, card, icon) = grid_geometry(width, size, 8.0);
+                assert!(cols as f32 * card + (cols - 1) as f32 * 8.0 <= width + 0.01);
+                assert!(icon <= card);
+            }
+        }
+    }
 
     #[test]
     fn category_names_are_single_windows_path_components() {
